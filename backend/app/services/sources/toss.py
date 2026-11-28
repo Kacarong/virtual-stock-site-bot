@@ -233,8 +233,8 @@ def _today_kst() -> str:
 async def _prev_close(code: str) -> Decimal | None:
     """현재가 세션 직전 세션의 KRX 종가(= 기준가). /prices에 basePrice가 없을 때만 쓴다.
 
-    현재가 세션 = Toss 최신 일봉 날짜(주말·장 시작 전이면 직전 거래일). KRX 종가는 KIS 일봉(KRX 단독)에서,
-    KIS가 안 되면 Toss 직전 일봉 종가(통합 종가라 기준가와 조금 다를 수 있음)로 대신한다."""
+    현재가 세션 = Toss 최신 일봉 날짜(주말·장 시작 전이면 직전 거래일). KRX 종가는 KIS 일봉(KRX 단독)에서.
+    못 구하면 None(캐시하지 않음 → 다음 조회 때 다시). Toss 일봉 종가는 통합 종가라 기준가로 쓰지 않는다."""
     from . import kis as _kis
 
     day = _today_kst()
@@ -243,18 +243,15 @@ async def _prev_close(code: str) -> Decimal | None:
         return hit[2]
     candles = await fetch_candles(code, interval="1d", count=2)
     if not candles:
-        return hit[2] if hit else None
+        return hit[2] if hit and hit[0] == day else None
     session = datetime.fromtimestamp(candles[-1]["time"], _KST).strftime("%Y-%m-%d")
-    pc: Decimal | None = None
     # KIS 일봉 time은 날짜 문자열을 로컬 시각으로 바꾼 값이라 로컬로 되돌려 날짜를 읽는다
     krx = [c for c in await _kis.fetch_daily_candles(code, count=10)
            if datetime.fromtimestamp(c["time"]).strftime("%Y-%m-%d") < session]
-    if krx:
-        pc = Decimal(str(krx[-1]["close"]))
-    elif len(candles) >= 2:
-        pc = Decimal(str(candles[-2]["close"]))
-    if pc is not None:
-        _prev_close_cache[code] = (day, session, pc, time.time())
+    if not krx:
+        return None
+    pc = Decimal(str(krx[-1]["close"]))
+    _prev_close_cache[code] = (day, session, pc, time.time())
     return pc
 
 
