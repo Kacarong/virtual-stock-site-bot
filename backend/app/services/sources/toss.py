@@ -9,7 +9,7 @@
       market 구분 없이 그대로 전달한다.
 
 TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 미설정 시 모든 호출은 graceful None/[] 반환.
-현재가 응답에는 전일종가(prev_close)가 없어, 일봉 캔들에서 뽑아 KST 날짜 단위로 캐싱한다.
+전일종가(prev_close)는 현재가 응답의 basePrice(기준가), 없으면 KRX 일봉에서 구해 캐싱한다.
 """
 from __future__ import annotations
 
@@ -220,8 +220,10 @@ async def _fetch_last_prices(codes: list[str]) -> dict[str, Decimal]:
     return {c: p for c, (p, _b) in (await _fetch_price_rows(codes)).items()}
 
 
-# code → (KST 날짜, prev_close). 전일종가는 하루 한 번만 조회.
-_prev_close_cache: dict[str, tuple[str, Decimal]] = {}
+# code → (조회한 KST 날짜, 현재가 세션 날짜, prev_close, 조회 시각).
+# 오늘 세션이 이미 열렸으면 그날은 고정, 아직이면(장 시작 전·휴장일) 세션이 열릴 수 있으니 10분마다 다시 본다.
+_prev_close_cache: dict[str, tuple[str, str, Decimal, float]] = {}
+_PREV_CLOSE_RECHECK = 600.0
 
 
 def _today_kst() -> str:
@@ -229,17 +231,30 @@ def _today_kst() -> str:
 
 
 async def _prev_close(code: str) -> Decimal | None:
+    """현재가 세션 직전 세션의 KRX 종가(= 기준가). /prices에 basePrice가 없을 때만 쓴다.
+
+    현재가 세션 = Toss 최신 일봉 날짜(주말·장 시작 전이면 직전 거래일). KRX 종가는 KIS 일봉(KRX 단독)에서,
+    KIS가 안 되면 Toss 직전 일봉 종가(통합 종가라 기준가와 조금 다를 수 있음)로 대신한다."""
+    from . import kis as _kis
+
     day = _today_kst()
-    cached = _prev_close_cache.get(code)
-    if cached and cached[0] == day:
-        return cached[1]
-    candles = await fetch_candles(code, interval="1d", count=3)
-    # 오늘 봉이 아직 없을 수 있으므로(장 시작 전) 오늘 이전 날짜의 마지막 봉 = 직전 세션 종가
-    past = [c for c in candles if datetime.fromtimestamp(c["time"], _KST).strftime("%Y-%m-%d") < day]
-    pick = past[-1] if past else (candles[-1] if candles else None)
-    pc: Decimal | None = Decimal(str(pick["close"])) if pick else None
+    hit = _prev_close_cache.get(code)
+    if hit and hit[0] == day and (hit[1] == day or time.time() - hit[3] < _PREV_CLOSE_RECHECK):
+        return hit[2]
+    candles = await fetch_candles(code, interval="1d", count=2)
+    if not candles:
+        return hit[2] if hit else None
+    session = datetime.fromtimestamp(candles[-1]["time"], _KST).strftime("%Y-%m-%d")
+    pc: Decimal | None = None
+    # KIS 일봉 time은 날짜 문자열을 로컬 시각으로 바꾼 값이라 로컬로 되돌려 날짜를 읽는다
+    krx = [c for c in await _kis.fetch_daily_candles(code, count=10)
+           if datetime.fromtimestamp(c["time"]).strftime("%Y-%m-%d") < session]
+    if krx:
+        pc = Decimal(str(krx[-1]["close"]))
+    elif len(candles) >= 2:
+        pc = Decimal(str(candles[-2]["close"]))
     if pc is not None:
-        _prev_close_cache[code] = (day, pc)
+        _prev_close_cache[code] = (day, session, pc, time.time())
     return pc
 
 
