@@ -193,11 +193,13 @@ async def _authed_get(path: str, params: dict, *, retries: int = 2):
 
 # --- 현재가 ---------------------------------------------------------
 
-async def _fetch_last_prices(codes: list[str]) -> dict[str, Decimal]:
-    """/api/v1/prices 배치 호출. {code: lastPrice}."""
+async def _fetch_price_rows(codes: list[str]) -> dict[str, tuple[Decimal, Decimal | None]]:
+    """/api/v1/prices 배치 호출. {code: (lastPrice, basePrice)}.
+
+    국내는 KRX+넥스트레이드 통합 가격(장 마감 뒤엔 넥스트레이드 가격). basePrice=기준가(전일 KRX 종가)."""
     if not codes:
         return {}
-    out: dict[str, Decimal] = {}
+    out: dict[str, tuple[Decimal, Decimal | None]] = {}
     for i in range(0, len(codes), 200):  # 최대 200개/콜
         chunk = codes[i : i + 200]
         rows = await _authed_get("/api/v1/prices", {"symbols": ",".join(chunk)}) or []
@@ -206,10 +208,16 @@ async def _fetch_last_prices(codes: list[str]) -> dict[str, Decimal]:
             lp = row.get("lastPrice")
             if sym and lp is not None:
                 try:
-                    out[sym] = Decimal(str(lp))
+                    bp = row.get("basePrice")
+                    out[sym] = (Decimal(str(lp)), Decimal(str(bp)) if bp not in (None, "", 0) else None)
                 except Exception:
                     pass
     return out
+
+
+async def _fetch_last_prices(codes: list[str]) -> dict[str, Decimal]:
+    """/api/v1/prices 배치 호출. {code: lastPrice}."""
+    return {c: p for c, (p, _b) in (await _fetch_price_rows(codes)).items()}
 
 
 # code → (KST 날짜, prev_close). 전일종가는 하루 한 번만 조회.
@@ -225,12 +233,11 @@ async def _prev_close(code: str) -> Decimal | None:
     cached = _prev_close_cache.get(code)
     if cached and cached[0] == day:
         return cached[1]
-    candles = await fetch_candles(code, interval="1d", count=2)
-    pc: Decimal | None = None
-    if len(candles) >= 2:
-        pc = Decimal(str(candles[-2]["close"]))  # 직전 세션 종가
-    elif len(candles) == 1:
-        pc = Decimal(str(candles[-1]["close"]))
+    candles = await fetch_candles(code, interval="1d", count=3)
+    # 오늘 봉이 아직 없을 수 있으므로(장 시작 전) 오늘 이전 날짜의 마지막 봉 = 직전 세션 종가
+    past = [c for c in candles if datetime.fromtimestamp(c["time"], _KST).strftime("%Y-%m-%d") < day]
+    pick = past[-1] if past else (candles[-1] if candles else None)
+    pc: Decimal | None = Decimal(str(pick["close"])) if pick else None
     if pc is not None:
         _prev_close_cache[code] = (day, pc)
     return pc
@@ -240,7 +247,7 @@ async def fetch_prices(codes: list[str]) -> dict[str, dict]:
     """다수 종목 현재가. 반환 key=code, value={price, prev_close}."""
     if not _configured() or not codes:
         return {}
-    last = await _fetch_last_prices(codes)
+    last = await _fetch_price_rows(codes)
     if not last:
         return {}
     sem = asyncio.Semaphore(8)
@@ -249,9 +256,11 @@ async def fetch_prices(codes: list[str]) -> dict[str, dict]:
         async with sem:
             return code, await _prev_close(code)
 
-    pcs = dict(await asyncio.gather(*(_pc(c) for c in last.keys())))
+    # 전일종가 = 기준가(basePrice). 응답에 없을 때만 일봉에서 구한다.
+    pcs = {c: b for c, (_p, b) in last.items() if b is not None}
+    pcs.update(await asyncio.gather(*(_pc(c) for c in last if c not in pcs)))
     out: dict[str, dict] = {}
-    for code, price in last.items():
+    for code, (price, _b) in last.items():
         prev = pcs.get(code)
         out[code] = {"price": price, "prev_close": prev if prev is not None else price}
     return out

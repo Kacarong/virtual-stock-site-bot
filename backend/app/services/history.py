@@ -14,8 +14,10 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from datetime import datetime
+from datetime import date, datetime
+from datetime import time as dtime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 
@@ -24,6 +26,8 @@ from .sources import kis as _kis
 from .sources import stooq as _stooq
 from .sources import toss as _toss
 from .sources import upbit as _upbit
+
+_KST = ZoneInfo("Asia/Seoul")
 
 Interval = Literal["1m", "5m", "1h", "1d", "1w", "1mo", "all"]
 
@@ -233,14 +237,35 @@ def _merge_recent(deep: list[dict], recent: list[dict]) -> list[dict]:
     return [r for r in deep if r["time"] < cut] + recent
 
 
+def _kst_day(t: int) -> date:
+    return datetime.fromtimestamp(t, _KST).date()
+
+
+def _merge_daily(deep: list[dict], recent: list[dict]) -> list[dict]:
+    """국내 일봉: 깊은(KRX 단독) 히스토리 + Toss 일봉(통합). Toss가 있는 날짜부터는 Toss만 쓴다.
+    Toss 봉 시각은 yf 일봉처럼 그날 00:00(KST)으로 맞춘다 (주/월봉 묶기·차트 날짜가 같은 기준이 되게)."""
+    if not recent:
+        return deep
+    recent = [
+        {**r, "time": int(datetime.combine(_kst_day(r["time"]), dtime(0), _KST).timestamp())}
+        for r in recent
+    ]
+    first = _kst_day(recent[0]["time"])
+    return [r for r in deep if _kst_day(r["time"]) < first] + recent
+
+
 async def _krx_history(code: str, interval: Interval) -> list[dict]:
     # 주봉/월봉/전체: 일봉 받아서 집계
     if interval in ("1w", "1mo", "all"):
-        rows = await _race(
-            _kis.fetch_daily_candles(code, count=200),
-            _yf_history("KRX", code, "max" if interval == "all" else "5y", "1d"),
-            min_good=250,  # 깊은 소스(yf 5y/max) 우선 — 주/월봉이 충분히 길게
+        deep, recent = await asyncio.gather(
+            _race(
+                _kis.fetch_daily_candles(code, count=200),
+                _yf_history("KRX", code, "max" if interval == "all" else "5y", "1d"),
+                min_good=250,  # 깊은 소스(yf 5y/max) 우선 — 주/월봉이 충분히 길게
+            ),
+            _toss.fetch_candles(code, "1d", count=200),
         )
+        rows = _merge_daily(deep, recent)
         if not rows:
             return []
         if interval == "1w":
@@ -248,16 +273,19 @@ async def _krx_history(code: str, interval: Interval) -> list[dict]:
         if interval == "1mo":
             return _aggregate(rows, "M")
         return rows  # all = 일봉 전체
-    # 일/분: 여러 소스 동시 호출 → "더 깊은 히스토리"를 준 소스 채택.
-    # Toss는 200개(일봉≈10개월/분봉≈3시간)에서 캡되므로, min_good을 그 위로 잡아
-    # yfinance(2y/7d)가 이기게 한다. yf 실패 시엔 가장 긴 결과(Toss 200)로 폴백.
+    # 일봉: 깊은 히스토리(yf 2y, 실패 시 KIS 200)에 Toss 최근 200일을 날짜 기준으로 덮는다.
+    # yf·KIS 일봉은 KRX 단독 가격이고 Toss는 넥스트레이드 포함 통합 가격이라, 덮지 않으면
+    # 마지막 봉(오늘·어제)이 사이트 현재가(Toss)와 달라진다.
     if interval == "1d":
-        return await _race(
+        deep, recent = await asyncio.gather(
+            _race(
+                _kis.fetch_daily_candles(code, count=200),
+                _yf_history("KRX", code, "2y", "1d"),
+                min_good=250,
+            ),
             _toss.fetch_candles(code, "1d", count=200),
-            _kis.fetch_daily_candles(code, count=200),
-            _yf_history("KRX", code, "2y", "1d"),
-            min_good=250,
         )
+        return _merge_daily(deep, recent)
     # 분봉(1분/5분/1시간): Toss 1분봉 저장소(krx_minutes)가 30일치를 다 받아 두면 그것만 쓴다.
     # yfinance는 ~20분 늦고 매일 15:00~15:30이 빠지며, 거래량이 KRX 단독이라 Toss(통합)보다
     # ~1.4배 작아 섞으면 이어지는 지점에서 거래량 막대가 튄다. 그래서 1시간봉도 30일치만 보여준다.

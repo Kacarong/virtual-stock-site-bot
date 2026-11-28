@@ -283,8 +283,7 @@ export function Chart({
         close: d.close * priceScale,
       };
       // 진행 중인 봉은 실시간 현재가가 더 최신이므로 종가·고가·저가에 반영.
-      // 이미 끝난 봉(장 마감 뒤 15:30 봉 등)은 덮지 않는다 — 마감 뒤 현재가는 넥스트레이드 가격이라
-      // 정규장 종가가 바뀌어 보인다.
+      // 이미 끝난 봉(장 마감 뒤 마지막 봉 등)은 덮지 않는다 — tail이 준 확정값이 맞는 값이다.
       const lp = livePriceRef.current;
       const nowShifted = Math.floor(Date.now() / 1000) + tz;
       const inProgress = !intervalSec || t + intervalSec > nowShifted;

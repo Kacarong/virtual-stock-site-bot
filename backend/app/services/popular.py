@@ -382,6 +382,28 @@ async def popular_upbit(sort: Sort, limit: int = 30) -> list[dict]:
 
 # ------------------------------------------------------------------ KRX
 
+async def _overlay_toss_prices(rows: list[dict]) -> None:
+    """국내 행의 가격을 Toss 통합 현재가(종목 화면 현재가와 같은 값, 장 마감 뒤엔 넥스트레이드 가격)로
+    바꾸고 등락률을 기준가(전일 KRX 종가) 대비로 다시 계산한다. 랭킹·pykrx 가격은 장 마감 뒤에도
+    KRX 종가라, 그대로 두면 목록과 DB Price(종목 화면이 먼저 쓰는 값)가 현재가와 달라진다."""
+    try:
+        live = await _toss._fetch_price_rows([str(r["code"]) for r in rows])
+    except Exception as e:
+        logger.debug("toss price overlay failed: {}", e)
+        return
+    for r in rows:
+        hit = live.get(str(r["code"]))
+        if not hit:
+            continue
+        old = _safe_float(r.get("price"))
+        chg = _safe_float(r.get("change_pct"))
+        prev = float(hit[1]) if hit[1] else (old / (1 + chg / 100) if old > 0 and chg > -100 else 0.0)
+        r["price"] = float(hit[0])
+        if prev > 0:
+            r["prev_close"] = prev
+            r["change_pct"] = (r["price"] / prev - 1) * 100
+
+
 async def _toss_popular_rows(country: str, sort: Sort, limit: int) -> list[dict]:
     """Toss 랭킹으로 인기종목 행 생성. 이름/시장/시총은 DB·시드로 보강.
 
@@ -395,6 +417,8 @@ async def _toss_popular_rows(country: str, sort: Sort, limit: int) -> list[dict]
         return []
     logger.info("toss ranking ok: country={} sort={} n={}", country, sort, len(raw))
     codes = [r["code"] for r in raw]
+    if country == "KR":
+        await _overlay_toss_prices(raw)
 
     def _load_db() -> dict[str, tuple[str | None, str | None, str | None]]:
         db = SessionLocal()
@@ -806,6 +830,7 @@ async def popular_krx(sort: Sort, limit: int = 30, *, _force_full: bool = False)
     # 한 번 fetch한 데이터로 모든 sort 변형 캐시에 채워 토글 빠르게
     # ★ 빈 결과는 캐시하지 않음 (다음 요청에서 다시 시도 → "데이터 없음" 락업 방지)
     if out:
+        await _overlay_toss_prices(out)
         for s in ("value", "volume", "change", "decline", "market_cap"):
             _store(("KRX", s), _sort_rows(list(out), s))  # type: ignore
         _persist_prices("KRX", out)  # DB Price 보조 폴백

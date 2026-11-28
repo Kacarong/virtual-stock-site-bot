@@ -6,20 +6,16 @@ Toss(KRX+넥스트레이드 통합)와 섞으면 이어지는 지점에서 거�
 이후엔 최신 1페이지(200분)만 다시 받아 덮는다.
 
 - 1분봉: 최근 7일치, 5분봉: 최근 30일치 보관 (1시간봉은 5분봉을 묶어 만든다)
-- 넥스트레이드 프리/애프터마켓 봉은 버리고 KRX 정규장(09:00~15:30, 15:30봉=종가 동시호가)만 남긴다.
-  사이트 현재가가 KRX 가격이라 차트도 같은 시간대만 보여준다. 늦게 여는 날(수능일 10:00~16:30)은
-  그날 첫 봉 시각으로 알아낸다.
+- 넥스트레이드 프리마켓(08:00~)·애프터마켓(~20:00) 봉도 그대로 둔다. 사이트 현재가가 Toss 통합 가격
+  (장 마감 뒤엔 넥스트레이드 가격)이라 차트 마지막 봉이 현재가와 같아야 한다.
 """
 from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from .sources import toss as _toss
 
-_KST = ZoneInfo("Asia/Seoul")
 _M1_KEEP = 7 * 86400
 _M5_KEEP = 30 * 86400
 _MAX_PAGES = 120  # 30일 ≈ 21거래일 × 720분 ≈ 76페이지
@@ -35,10 +31,8 @@ class _Store:
     def __init__(self) -> None:
         self.m1: dict[int, dict] = {}
         self.m5: dict[int, dict] = {}
-        self.known: set[str] = set()  # 첫 봉을 확인한 날
-        self.late: set[str] = set()  # 10:00에 연 날
         self.latest_ts = 0.0
-        # 백필 구간부터 끊김 없이 이어 받은 마지막 1분봉 시각(정규장 필터 전). 최신 조회는 여기까지
+        # 백필 구간부터 끊김 없이 이어 받은 마지막 1분봉 시각. 최신 조회는 여기까지
         # 과거로 이어 받아 공백을 메우고, 이어졌을 때만 이 값을 앞으로 당긴다.
         self.newest_raw = 0
         self.gap = False  # newest_raw 이후 아직 못 이은 구간이 있음
@@ -70,31 +64,7 @@ def bucket_minutes(rows: list[dict], sec: int) -> list[dict]:
     return out
 
 
-def _kst(t: int) -> datetime:
-    return datetime.fromtimestamp(t, _KST)
-
-
-def _regular(st: _Store, raw: list[dict]) -> list[dict]:
-    """KRX 정규장 봉만. 날짜가 바뀐 뒤 첫 봉이면 그날 시작 시각을 기록한다
-    (입력의 맨 앞 날짜는 앞부분이 잘렸을 수 있어 판단하지 않는다)."""
-    out: list[dict] = []
-    prev = None
-    for r in raw:
-        dt = _kst(r["time"])
-        day = dt.strftime("%Y-%m-%d")
-        if prev is not None and day != prev and day not in st.known:
-            st.known.add(day)
-            if dt.hour >= 10:
-                st.late.add(day)
-        prev = day
-        m = (dt.hour - (10 if day in st.late else 9)) * 60 + dt.minute
-        if 0 <= m <= 390:
-            out.append(r)
-    return out
-
-
-def _ingest(st: _Store, raw: list[dict]) -> None:
-    rows = _regular(st, raw)
+def _ingest(st: _Store, rows: list[dict]) -> None:
     if not rows:
         return
     now = time.time()
