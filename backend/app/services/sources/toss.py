@@ -9,7 +9,7 @@
       market 구분 없이 그대로 전달한다.
 
 TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 미설정 시 모든 호출은 graceful None/[] 반환.
-전일종가(prev_close)는 현재가 응답의 basePrice(기준가), 없으면 KRX 일봉에서 구해 캐싱한다.
+전일종가(prev_close)는 기준가 = 현재가 세션 직전 KRX 종가(KIS/yfinance 일봉)로 구해 캐싱한다 (/prices엔 basePrice가 없음).
 """
 from __future__ import annotations
 
@@ -230,13 +230,22 @@ def _today_kst() -> str:
     return datetime.now(_KST).strftime("%Y-%m-%d")
 
 
-async def _prev_close(code: str) -> Decimal | None:
-    """현재가 세션 직전 세션의 KRX 종가(= 기준가). /prices에 basePrice가 없을 때만 쓴다.
-
-    현재가 세션 = Toss 최신 일봉 날짜(주말·장 시작 전이면 직전 거래일). KRX 종가는 KIS 일봉(KRX 단독)에서.
-    못 구하면 None(캐시하지 않음 → 다음 조회 때 다시). Toss 일봉 종가는 통합 종가라 기준가로 쓰지 않는다."""
+async def _krx_closes(code: str) -> list[tuple[str, float]]:
+    """KRX 단독 일봉 종가 [(YYYY-MM-DD, close)] 오름차순. KIS(설정돼 있으면) → yfinance."""
     from . import kis as _kis
+    from . import yfinance_src as _yf
 
+    # KIS 일봉 time은 날짜 문자열을 로컬 시각으로 바꾼 값이라 로컬로 되돌려 날짜를 읽는다
+    rows = [(datetime.fromtimestamp(c["time"]).strftime("%Y-%m-%d"), c["close"])
+            for c in await _kis.fetch_daily_candles(code, count=10)]
+    return rows or await _yf.fetch_krx_daily_closes(code)
+
+
+async def _prev_close(code: str) -> Decimal | None:
+    """현재가 세션 직전 세션의 KRX 종가(= 기준가). /prices에는 basePrice가 없어(2026-11-29 확인) 이걸 쓴다.
+
+    현재가 세션 = Toss 최신 일봉 날짜(주말·장 시작 전이면 직전 거래일). KRX 종가는 KIS/yfinance 일봉(KRX 단독)에서.
+    못 구하면 None(캐시하지 않음 → 다음 조회 때 다시). Toss 일봉 종가는 통합 종가라 기준가로 쓰지 않는다."""
     day = _today_kst()
     hit = _prev_close_cache.get(code)
     if hit and hit[0] == day and (hit[1] == day or time.time() - hit[3] < _PREV_CLOSE_RECHECK):
@@ -245,12 +254,13 @@ async def _prev_close(code: str) -> Decimal | None:
     if not candles:
         return hit[2] if hit and hit[0] == day else None
     session = datetime.fromtimestamp(candles[-1]["time"], _KST).strftime("%Y-%m-%d")
-    # KIS 일봉 time은 날짜 문자열을 로컬 시각으로 바꾼 값이라 로컬로 되돌려 날짜를 읽는다
-    krx = [c for c in await _kis.fetch_daily_candles(code, count=10)
-           if datetime.fromtimestamp(c["time"]).strftime("%Y-%m-%d") < session]
-    if not krx:
-        return None
-    pc = Decimal(str(krx[-1]["close"]))
+    if hit and hit[1] == session:
+        pc = hit[2]  # 세션이 그대로면 기준가도 그대로 — KRX 일봉을 다시 받지 않는다
+    else:
+        krx = [c for d, c in await _krx_closes(code) if d < session]
+        if not krx:
+            return None
+        pc = Decimal(str(krx[-1]))
     _prev_close_cache[code] = (day, session, pc, time.time())
     return pc
 

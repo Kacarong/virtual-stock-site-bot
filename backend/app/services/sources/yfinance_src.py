@@ -72,6 +72,30 @@ async def fetch_quote(ticker: str) -> dict | None:
     return await asyncio.to_thread(_fetch)
 
 
+async def fetch_krx_daily_closes(code: str) -> list[tuple[str, float]]:
+    """국내 종목 최근 KRX 일봉 종가 [(YYYY-MM-DD, close)] 오름차순 (KRX 단독 가격 = 다음 날 기준가).
+    코스피는 .KS, 코스닥은 .KQ — .KS가 비면 .KQ로 다시. 실패시 []."""
+    def _fetch() -> list[tuple[str, float]]:
+        import yfinance as yf  # type: ignore
+
+        for suffix in (".KS", ".KQ"):
+            try:
+                hist = yf.Ticker(code + suffix).history(period="10d", interval="1d", auto_adjust=False)
+            except Exception as e:
+                logger.debug("yfinance daily closes failed for {}{}: {}", code, suffix, e)
+                continue
+            out = [
+                (ts.strftime("%Y-%m-%d"), float(row["Close"]))
+                for ts, row in hist.iterrows()
+                if row["Close"] == row["Close"]  # NaN 제외
+            ]
+            if out:
+                return out
+        return []
+
+    return await asyncio.to_thread(_fetch)
+
+
 async def fetch_quotes(tickers: list[str]) -> dict[str, dict]:
     """다수 티커. yf.download 한 번 호출로 모든 종가 일괄 수신."""
     if not tickers:

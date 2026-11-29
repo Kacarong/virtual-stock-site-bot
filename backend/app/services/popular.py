@@ -253,10 +253,13 @@ def _persist_prices(market: str, rows: list[dict]) -> None:
                 price_v = r.get("price")
                 if price_v is None or price_v <= 0:
                     continue
-                # change_pct로부터 prev_close 역산
+                # 기준가가 있으면 그대로, 없으면 change_pct로부터 prev_close 역산
                 change = r.get("change_pct") or 0
                 try:
-                    prev = Decimal(str(price_v)) / (Decimal("1") + Decimal(str(change)) / Decimal("100"))
+                    prev = (
+                        Decimal(str(r["prev_close"])) if r.get("prev_close")
+                        else Decimal(str(price_v)) / (Decimal("1") + Decimal(str(change)) / Decimal("100"))
+                    )
                 except Exception:
                     prev = None
                 existing = db.get(Price, sid)
@@ -400,9 +403,14 @@ async def _overlay_toss_prices(rows: list[dict]) -> set[str]:
             continue
         old = _safe_float(r.get("price"))
         chg = _safe_float(r.get("change_pct"))
-        prev = float(hit[1]) if hit[1] else (old / (1 + chg / 100) if old > 0 and chg > -100 else 0.0)
+        prev = (
+            float(hit[1]) if hit[1]
+            else _safe_float(r.get("prev_close"))  # 랭킹 basePrice(기준가)
+            or (old / (1 + chg / 100) if old > 0 and chg > -100 else 0.0)
+        )
         r["price"] = float(hit[0])
         if prev > 0:
+            r["prev_close"] = prev
             r["change_pct"] = (r["price"] / prev - 1) * 100
         if r.get("market_cap") and old > 0:
             r["market_cap"] = r["market_cap"] * r["price"] / old
@@ -487,6 +495,7 @@ async def _toss_popular_rows(country: str, sort: Sort, limit: int) -> list[dict]
                 "name": name,
                 "price": price,
                 "change_pct": _safe_float(r.get("change_pct")),
+                "prev_close": _safe_float(r.get("prev_close")) or None,
                 "volume": _safe_float(r.get("volume")),
                 "value": _safe_float(r.get("value")),
                 "market_cap": market_cap,
