@@ -62,14 +62,14 @@ export function fmtKRW(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return "-";
   const n = Number(v);
   if (!isFinite(n)) return "-";
-  return Math.round(n).toLocaleString() + " 원";
+  return Math.round(n).toLocaleString() + "원";
 }
 
 export function fmtUSD(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return "-";
   const n = Number(v);
   if (!isFinite(n)) return "-";
-  return n.toLocaleString(undefined, { maximumFractionDigits: 2 }) + " 달러";
+  return "$" + n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 export function fmtNum(v: string | number | null | undefined, digits = 2): string {
@@ -101,7 +101,7 @@ export function fmtSmart(v: string | number | null | undefined): string {
 /** 시장/통화에 맞춰 가격 + 단위 표기.
  *  - KRX (주식, KRW): 정수 + "원"
  *  - UPBIT (코인, KRW): 가격대별 소수점 + "원"
- *  - NASDAQ/NYSE (USD): 소수점 2자리 + "달러"
+ *  - NASDAQ/NYSE (USD): "$" + 소수점 2자리
  */
 export function fmtPrice(
   v: string | number | null | undefined,
@@ -114,13 +114,14 @@ export function fmtPrice(
   const m = (market || "").toUpperCase();
   const cur = (currency || "").toUpperCase();
   if (cur === "USD" || m === "NASDAQ" || m === "NYSE" || m === "AMEX") {
-    return n.toLocaleString(undefined, { maximumFractionDigits: 2 }) + " 달러";
+    const sign = n < 0 ? "-" : "";
+    return sign + "$" + Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
   }
   if (m === "UPBIT") {
-    return fmtSmart(n) + " 원";
+    return fmtSmart(n) + "원";
   }
-  // KRX 등 KRW 주식 — 정수 원
-  return Math.round(n).toLocaleString() + " 원";
+  // KRX 등 KRW 주식 — 정수 원 (토스증권처럼 숫자에 "원"을 붙여 쓴다)
+  return Math.round(n).toLocaleString() + "원";
 }
 
 /** 수량 표기 — 주식/ETF는 정수, 코인은 trailing 0 제거. */

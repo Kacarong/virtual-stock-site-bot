@@ -26,63 +26,68 @@ function fmtT(ts: string | null): string {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
+      hour12: false,
     });
   } catch {
     return "-";
   }
 }
 
+/** 토스증권식 "시세" 패널: 실시간 체결가 · 체결량 · 등락률 · 시간 */
 export function RecentTrades({
   market,
   code,
+  prevClose,
 }: {
   market: string;
   code: string;
+  prevClose?: number | null;
 }) {
-  const { data } = useSWR<Trade[]>(
-    `/market/trades/${market}/${code}?count=30`,
-    fetcher,
-    { refreshInterval: 2000, keepPreviousData: true }
-  );
+  const { data } = useSWR<Trade[]>(`/market/trades/${market}/${code}?count=30`, fetcher, {
+    refreshInterval: 2000,
+    keepPreviousData: true,
+  });
   const trades = data || [];
+  const unit = market === "UPBIT" ? "" : market === "KRX" ? "원" : "";
 
   return (
-    <div className="rounded-2xl bg-bg-1 p-4 shadow-sm">
-      <h3 className="mb-3 text-sm font-semibold">실시간 체결</h3>
+    <section className="panel">
+      <div className="flex h-11 items-center border-b border-bg-3 px-3">
+        <span className="chip chip-on">시세</span>
+        <span className="ml-2 text-[12px] text-ink-3">실시간 체결</span>
+      </div>
       {trades.length === 0 ? (
-        <p className="py-8 text-center text-xs text-ink-3">체결 내역 없음</p>
+        <p className="py-10 text-center text-[13px] text-ink-3">체결 내역이 없어요</p>
       ) : (
-        <div className="thin-scroll max-h-72 overflow-y-auto pr-2">
-          <table className="w-full text-sm">
-            <thead className="sticky top-0 bg-bg-1 text-xs text-ink-3">
-              <tr>
-                <th className="py-1 text-left font-normal">시각</th>
-                <th className="py-1 text-right font-normal">체결가</th>
-                <th className="py-1 text-right font-normal">체결량</th>
+        <div className="thin-scroll max-h-80 overflow-y-auto">
+          <table className="w-full text-[13px]">
+            <thead className="sticky top-0 bg-bg-1 text-[12px] text-ink-3">
+              <tr className="border-b border-bg-3">
+                <th className="px-4 py-2 text-left font-medium">체결가</th>
+                <th className="px-4 py-2 text-right font-medium">체결량</th>
+                <th className="px-4 py-2 text-right font-medium">등락률</th>
+                <th className="px-4 py-2 text-right font-medium">시간</th>
               </tr>
             </thead>
             <tbody>
               {trades.map((t, i) => {
                 const prev = trades[i + 1]?.price;
-                const cls =
-                  prev == null
-                    ? "text-ink-1"
-                    : t.price > prev
-                    ? "text-up"
-                    : t.price < prev
-                    ? "text-down"
-                    : "text-ink-1";
+                // 체결량 색: 직전 체결보다 오르면 빨강(구매 체결), 내리면 파랑
+                const vcls =
+                  prev == null ? "text-ink-2" : t.price > prev ? "text-up" : t.price < prev ? "text-down" : "text-ink-2";
+                const pct = prevClose ? ((t.price - prevClose) / prevClose) * 100 : null;
+                const pcls = pct == null || pct === 0 ? "text-ink-2" : pct > 0 ? "text-up" : "text-down";
                 return (
-                  <tr key={i} className="border-t border-bg-3">
-                    <td className="py-1 text-xs text-ink-3">
-                      {fmtT(t.timestamp)}
-                    </td>
-                    <td className={`py-1 text-right font-medium ${cls}`}>
+                  <tr key={i} className="hover:bg-bg-2">
+                    <td className="px-4 py-2 font-semibold text-ink-1">
                       {fmtP(t.price, market)}
+                      {unit}
                     </td>
-                    <td className="py-1 text-right text-ink-3">
-                      {fmtV(t.volume, market)}
+                    <td className={`px-4 py-2 text-right font-medium ${vcls}`}>{fmtV(t.volume, market)}</td>
+                    <td className={`px-4 py-2 text-right ${pcls}`}>
+                      {pct == null ? "-" : `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`}
                     </td>
+                    <td className="px-4 py-2 text-right text-ink-3">{fmtT(t.timestamp)}</td>
                   </tr>
                 );
               })}
@@ -90,6 +95,6 @@ export function RecentTrades({
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

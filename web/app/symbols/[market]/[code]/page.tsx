@@ -9,6 +9,8 @@ import { FxModal } from "@/components/FxModal";
 import { api, fmtPrice, fmtQty, pctClass, fmtKRW, fmtSmart, fmtNum, isUnauthorized } from "@/lib/api";
 import { LoginRequired } from "@/components/LoginRequired";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { addRecent } from "@/lib/recent";
+import { StockLogo } from "@/components/StockLogo";
 
 type Quote = {
   market: string;
@@ -44,9 +46,9 @@ const TFS: { key: TF; label: string }[] = [
   { key: "1m", label: "1분" },
   { key: "5m", label: "5분" },
   { key: "1h", label: "1시간" },
-  { key: "1d", label: "일봉" },
-  { key: "1w", label: "주봉" },
-  { key: "1mo", label: "월봉" },
+  { key: "1d", label: "일" },
+  { key: "1w", label: "주" },
+  { key: "1mo", label: "월" },
   { key: "all", label: "전체" },
 ];
 
@@ -183,7 +185,7 @@ export default function SymbolPage({
         method: "POST",
         body: JSON.stringify(body),
       });
-      const sideKo = side === "BUY" ? "매수" : "매도";
+      const sideKo = side === "BUY" ? "구매" : "판매";
       const stateKo =
         r.status === "FILLED"
           ? "체결됨"
@@ -261,377 +263,392 @@ export default function SymbolPage({
   const hangul = candidates.find(hasHangul);
   const displayName = hangul || candidates[0] || code;
 
+  // 최근 본 종목 기록 (사이드 패널 · 검색 창에서 사용)
+  useEffect(() => {
+    if (displayName && displayName !== code) addRecent({ market, code, name: displayName });
+  }, [market, code, displayName]);
+
+  // 시세 요약 (1일 범위 · 52주 범위 · 거래량) — 일봉으로 계산. 일봉을 보고 있으면 같은 요청을 공유한다.
+  const { data: daily } = useSWR<Candle[]>(
+    `/market/history/${market}/${code}?interval=1d`,
+    fetcher,
+    { refreshInterval: 60000 }
+  );
+  const stats = (() => {
+    if (!daily || daily.length === 0) return null;
+    const rows = [...daily].sort((x, y) => x.time - y.time);
+    const last = rows[rows.length - 1];
+    const yearAgo = last.time - 365 * 86400;
+    const year = rows.filter((r) => r.time >= yearAgo);
+    const dayLow = price != null ? Math.min(last.low, price) : last.low;
+    const dayHigh = price != null ? Math.max(last.high, price) : last.high;
+    return {
+      dayLow,
+      dayHigh,
+      yLow: Math.min(...year.map((r) => r.low), dayLow),
+      yHigh: Math.max(...year.map((r) => r.high), dayHigh),
+      volume: last.volume ?? null,
+    };
+  })();
+
+  // 화면 표시 통화 (해외 주식을 원화로 볼 때 환율 적용)
+  const krwView = isUS && showKrw && !!rate;
+  const dispMarket = krwView ? "KRX" : market;
+  const dispCur = krwView ? "KRW" : sym?.currency || q?.currency;
+  const showP = (v: number) =>
+    fmtPrice(krwView ? v * (rate as number) : v, dispMarket, dispCur);
+
+  // 주문: 참고 가격 · 수수료 · 주문 가능 금액
+  const isUpbit = market === "UPBIT";
+  const refPrice = (() => {
+    if (orderType === "LIMIT" && limitPrice) {
+      const lp = Number(limitPrice);
+      if (isFinite(lp) && lp > 0) return lp;
+    }
+    return price ?? (q?.price ? Number(q.price) : 0);
+  })();
+  const cashKrw = pf?.cash_krw ? Number(pf.cash_krw) : 0;
+  const cashUsd = pf?.cash_usd ? Number(pf.cash_usd) : 0;
+  // 미국주식은 USD 현금 + (원화를 환전한 여력)까지 매수여력에 포함 → 원화만 있어도 비율매수 가능
+  const buyCash = isUS ? cashUsd + (rate ? cashKrw / (rate * 1.01) : 0) : cashKrw;
+  // 수수료율(체결 시 gross+fee가 잔액을 넘지 않도록 여유 반영)
+  const feeRate = market === "KRX" ? 0.00015 : isUS ? 0.0025 : isUpbit ? 0.0005 : 0;
+  const loggedOut = isUnauthorized(pfError);
+
+  function applyPct(pct: number) {
+    let raw: number;
+    if (side === "BUY") {
+      if (!(refPrice > 0) || buyCash <= 0) return;
+      raw = (buyCash * pct) / 100 / (refPrice * (1 + feeRate));
+    } else {
+      if (holdingQty <= 0) return;
+      raw = (holdingQty * pct) / 100;
+    }
+    if (!isFinite(raw) || raw <= 0) return;
+    setQty(isUpbit ? raw.toFixed(8).replace(/\.?0+$/, "") : String(Math.floor(raw)));
+  }
+
+  function stepPrice(dir: 1 | -1) {
+    const cur = Number(limitPrice) || refPrice;
+    if (!(cur > 0)) return;
+    const t = tickSize(market, cur);
+    const next = Math.max(t, Math.round((cur + dir * t) / t) * t);
+    setLimitPrice(String(Number(next.toFixed(8))));
+  }
+
+  function stepQty(dir: 1 | -1) {
+    const cur = Math.floor(Number(qty) || 0);
+    setQty(String(Math.max(1, cur + dir)));
+  }
+
+  const qtyNum = Number(qty);
+  const orderTotal =
+    isFinite(qtyNum) && qtyNum > 0 && refPrice > 0
+      ? (isUS && rate ? refPrice * rate : refPrice) * qtyNum
+      : null;
+  const krwCell = (v: number) => (isUpbit ? fmtSmart(v) + "원" : Math.round(v).toLocaleString() + "원");
+  const sideKo = side === "BUY" ? "구매" : "판매";
+
   return (
-    <div className="space-y-6">
-      <div className="rounded-3xl bg-bg-1 p-6 shadow-sm">
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="text-xs text-ink-3">
-              {market} · {code}
-            </p>
-            <h1 className="mt-1 text-2xl font-bold">{displayName}</h1>
-            <div className="mt-1 flex items-center gap-2">
-              <span
-                className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  isOpen
-                    ? "bg-green-100 text-green-700"
-                    : "bg-red-100 text-red-700"
-                }`}
-              >
-                ● {session || (isOpen ? "거래가능" : "거래불가")}
-              </span>
-              {isUS && rate && (
-                <>
-                  <div className="flex gap-0.5">
-                    <button
-                      onClick={() => setShowKrw(false)}
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        !showKrw ? "bg-ink-1 text-bg-1" : "bg-bg-2 text-ink-3"
-                      }`}
-                    >
-                      $
-                    </button>
-                    <button
-                      onClick={() => setShowKrw(true)}
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        showKrw ? "bg-ink-1 text-bg-1" : "bg-bg-2 text-ink-3"
-                      }`}
-                    >
-                      ₩
-                    </button>
-                  </div>
-                  <button
-                    onClick={() => setFxOpen(true)}
-                    className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[10px] font-semibold text-brand hover:bg-brand/20"
-                  >
-                    환전
-                  </button>
-                </>
-              )}
-            </div>
-            {price !== null && (
-              <p className="mt-2 text-3xl font-bold">
-                {fmtPrice(
-                  isUS && showKrw && rate ? price * rate : price,
-                  isUS && showKrw && rate ? "KRX" : market,
-                  isUS && showKrw && rate ? "KRW" : (sym?.currency || q?.currency)
-                )}
-              </p>
-            )}
+    <div className="space-y-3 pb-2">
+      {/* 종목 헤더 (토스증권식: 로고·이름·코드 / 현재가·전일 대비 / 시세 요약) */}
+      <div className="flex flex-wrap items-center gap-x-8 gap-y-3 px-1 pt-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <StockLogo market={market} code={code} name={displayName} size={24} />
+            <h1 className="truncate text-[15px] font-bold text-ink-1">{displayName}</h1>
+            <span className="text-[13px] font-semibold text-ink-3">{code}</span>
+            <span
+              className={`rounded-[5px] px-1.5 py-0.5 text-[11px] font-semibold ${
+                isOpen ? "bg-[#03b26c]/10 text-[#03b26c]" : "bg-bg-3/70 text-ink-3"
+              }`}
+              title={!isOpen && nextOpen ? "다음 개장: " + new Date(nextOpen).toLocaleString("ko-KR") : ""}
+            >
+              {session || (isOpen ? "거래 가능" : "장 닫힘")}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+            <span className="text-[24px] font-bold text-ink-1">
+              {price !== null ? showP(price) : "-"}
+            </span>
             {change !== null && changePct !== null && (
-              <p
-                className={`mt-1 text-sm font-semibold ${pctClass(
-                  changePct.toString()
-                )}`}
-              >
-                {change >= 0 ? "+" : ""}
-                {fmtPrice(
-                  isUS && showKrw && rate ? change * rate : change,
-                  isUS && showKrw && rate ? "KRX" : market,
-                  isUS && showKrw && rate ? "KRW" : (sym?.currency || q?.currency)
-                )}{" "}
-                ({changePct.toFixed(2)}%)
-              </p>
+              <span className={`text-[14px] font-medium ${pctClass(changePct.toString())}`}>
+                <span className="text-ink-3">{isUpbit ? "24시간 전보다" : "전일보다"} </span>
+                {change > 0 ? "+" : change < 0 ? "-" : ""}
+                {showP(Math.abs(change))} ({Math.abs(changePct).toFixed(2)}%)
+              </span>
             )}
           </div>
+        </div>
+
+        {stats && (
+          <dl className="no-scrollbar order-last flex w-full min-w-0 gap-6 overflow-x-auto text-[12px] md:order-none md:w-auto md:flex-1">
+            <div className="shrink-0">
+              <dt className="text-ink-3">1일 범위</dt>
+              <dd className="mt-0.5 font-semibold text-ink-1">
+                {showP(stats.dayLow)} ~ {showP(stats.dayHigh)}
+              </dd>
+            </div>
+            <div className="shrink-0">
+              <dt className="text-ink-3">52주 범위</dt>
+              <dd className="mt-0.5 font-semibold text-ink-1">
+                {showP(stats.yLow)} ~ {showP(stats.yHigh)}
+              </dd>
+            </div>
+            {stats.volume != null && stats.volume > 0 && (
+              <div className="shrink-0">
+                <dt className="text-ink-3">거래량</dt>
+                <dd className="mt-0.5 font-semibold text-ink-1">
+                  {isUpbit ? fmtSmart(stats.volume) : Math.round(stats.volume).toLocaleString()}
+                  {isUpbit ? "" : "주"}
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {isUS && rate && (
+            <>
+              <div className="seg w-[76px]">
+                <button data-on={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
+                  $
+                </button>
+                <button data-on={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
+                  원
+                </button>
+              </div>
+              <button onClick={() => setFxOpen(true)} className="chip chip-on !px-3 !py-1.5">
+                환전
+              </button>
+            </>
+          )}
           <button
             onClick={toggleWatch}
-            title={isWatched ? "관심종목에서 제거" : "관심종목에 추가"}
-            className={`rounded-xl border px-3 py-1.5 text-sm transition ${
-              isWatched
-                ? "border-yellow-300 bg-yellow-50 text-yellow-700"
-                : "border-bg-3 hover:bg-bg-2 text-ink-2"
+            aria-label={isWatched ? "관심 종목에서 빼기" : "관심 종목에 담기"}
+            title={isWatched ? "관심 종목에서 빼기" : "관심 종목에 담기"}
+            className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+              isWatched ? "text-up" : "text-ink-4 hover:text-ink-3"
             }`}
+            style={{ backgroundColor: "rgb(var(--chip) / 0.05)" }}
           >
-            {isWatched ? "★ 관심 등록됨" : "☆ 관심 추가"}
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z" />
+            </svg>
           </button>
         </div>
       </div>
 
-      {/* 차트 · 호가 · 주문 3열 (Toss 스타일) */}
-      <div className="grid gap-4 xl:grid-cols-[2.3fr_1fr_1fr]">
+      {/* 차트 · 호가 · 주문 (토스증권식 패널) */}
+      <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-[minmax(0,1fr)_280px_340px]">
         {/* 차트 */}
-        <div className="min-w-0 rounded-3xl bg-bg-1 p-4 shadow-sm">
-          <div className="mb-3 flex flex-wrap gap-1">
-            {TFS.map((iv) => (
-              <button
-                key={iv.key}
-                onClick={() => setTf(iv.key)}
-                className={`rounded-full px-3 py-1 text-xs ${
-                  tf === iv.key
-                    ? "bg-ink-1 text-bg-1"
-                    : "bg-bg-2 text-ink-3 hover:bg-bg-3"
-                }`}
-              >
-                {iv.label}
-              </button>
+        <section className="panel min-w-0 overflow-hidden lg:col-span-2 2xl:col-span-1">
+          <PanelHead title="차트" />
+          <div className="flex flex-wrap items-center gap-0.5 px-3 pt-2">
+            {TFS.map((iv, i) => (
+              <span key={iv.key} className="flex items-center">
+                {i === 3 && <span className="mx-1.5 h-3 w-px bg-bg-3" />}
+                <button
+                  onClick={() => setTf(iv.key)}
+                  className={`chip ${tf === iv.key ? "chip-on" : "!text-ink-3"}`}
+                >
+                  {iv.label}
+                </button>
+              </span>
             ))}
           </div>
-          {candles && candles.length > 0 ? (
-            <Chart
-              data={candles}
-              viewKey={`${market}/${code}/${tf}`}
-              priceScale={isUS && showKrw && rate ? rate : 1}
-              unitLabel={
-                isUS
-                  ? showKrw && rate
+          <div className="px-2 pb-2 pt-1">
+            {candles && candles.length > 0 ? (
+              <Chart
+                data={candles}
+                viewKey={`${market}/${code}/${tf}`}
+                priceScale={isUS && showKrw && rate ? rate : 1}
+                unitLabel={
+                  isUS
+                    ? showKrw && rate
+                      ? "원"
+                      : "달러"
+                    : market === "UPBIT" || market === "KRX"
                     ? "원"
-                    : "달러"
-                  : market === "UPBIT" || market === "KRX"
-                  ? "원"
-                  : undefined
-              }
-              integerOnly={
-                market === "KRX" || (isUS && showKrw && !!rate)
-              }
-              livePrice={price ?? undefined}
-              tail={tail}
-              tailEnabled={tailOk}
-              intervalSec={
-                tf === "1m"
-                  ? 60
-                  : tf === "5m"
-                  ? 300
-                  : tf === "1h"
-                  ? 3600
-                  : undefined
-              }
-            />
-          ) : (
-            <div className="flex h-[360px] flex-col items-center justify-center gap-3 text-sm text-ink-3">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-bg-3 border-t-ink-2" />
-              <span>{candlesLoading ? "차트 불러오는 중…" : "차트 데이터가 없습니다"}</span>
-            </div>
-          )}
-        </div>
+                    : undefined
+                }
+                integerOnly={market === "KRX" || (isUS && showKrw && !!rate)}
+                livePrice={price ?? undefined}
+                tail={tail}
+                tailEnabled={tailOk}
+                intervalSec={tf === "1m" ? 60 : tf === "5m" ? 300 : tf === "1h" ? 3600 : undefined}
+              />
+            ) : (
+              <div className="flex h-[420px] flex-col items-center justify-center gap-3 text-sm text-ink-3">
+                <div className="h-6 w-6 animate-spin rounded-full border-2 border-bg-3 border-t-brand" />
+                <span>{candlesLoading ? "차트 불러오는 중…" : "차트 데이터가 없습니다"}</span>
+              </div>
+            )}
+          </div>
+        </section>
 
         {/* 호가 */}
-        <OrderBook market={market} code={code} />
+        <OrderBook
+          market={market}
+          code={code}
+          price={price}
+          prevClose={prev}
+          onPick={(p) => {
+            setOrderType("LIMIT");
+            setLimitPrice(String(p));
+          }}
+        />
 
         {/* 주문 */}
-        <div className="min-w-0 rounded-3xl bg-bg-1 p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">주문하기</h2>
-          {!isOpen && nextOpen && (
-            <span className="text-[11px] text-ink-3">
-              다음 개장: {new Date(nextOpen).toLocaleString("ko-KR")}
-            </span>
-          )}
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 gap-2">
-          {(["BUY", "SELL"] as const).map((s) => (
-            <button
-              key={s}
-              onClick={() => setSide(s)}
-              className={`rounded-xl py-3 text-sm font-semibold ${
-                side === s
-                  ? s === "BUY"
-                    ? "bg-up text-white"
-                    : "bg-down text-white"
-                  : "bg-bg-2 text-ink-2"
-              }`}
-            >
-              {s === "BUY" ? "매수" : "매도"}
-            </button>
-          ))}
-        </div>
-
-        {holdingQty > 0 && (
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-bg-2 px-4 py-2 text-xs">
-            <span className="text-ink-3">
-              보유 {fmtQty(holdingQty, market)}주
-            </span>
-            <button
-              onClick={() => {
-                setSide("SELL");
-                setQty(String(holdingQty));
-              }}
-              className="rounded-lg bg-down px-3 py-1 font-semibold text-white"
-            >
-              전량매도
-            </button>
-          </div>
-        )}
-
-        {/* 25%/50%/100% 비율 버튼 — 매수=현금기준, 매도=보유수량기준 */}
-        {(() => {
-          const refPrice = (() => {
-            if (orderType === "LIMIT" && limitPrice) {
-              const lp = Number(limitPrice);
-              if (isFinite(lp) && lp > 0) return lp;
-            }
-            return q?.price ? Number(q.price) : 0;
-          })();
-          const isUpbit = market === "UPBIT";
-          // 매수 가능 금액 (해당 종목 결제통화 기준)
-          const cashKrw = pf?.cash_krw ? Number(pf.cash_krw) : 0;
-          const cashUsd = pf?.cash_usd ? Number(pf.cash_usd) : 0;
-          // 미국주식은 USD 현금 + (원화를 환전한 여력)까지 매수여력에 포함 → 원화만 있어도 비율매수 가능
-          const buyCash = isUS
-            ? cashUsd + (rate ? cashKrw / (rate * 1.01) : 0)
-            : cashKrw;
-          // 수수료율(체결 시 gross+fee가 잔액을 넘지 않도록 여유 반영)
-          const feeRate = market === "KRX" ? 0.00015 : isUS ? 0.0025 : isUpbit ? 0.0005 : 0;
-          const canBuy = refPrice > 0 && buyCash > 0;
-          const canSell = holdingQty > 0;
-          const active = side === "BUY" ? canBuy : canSell;
-          if (!active) return null;
-          const apply = (pct: number) => {
-            if (side === "BUY") {
-              const raw = (buyCash * pct) / 100 / (refPrice * (1 + feeRate));
-              if (!isFinite(raw) || raw <= 0) return;
-              setQty(isUpbit ? raw.toFixed(8).replace(/\.?0+$/, "") : String(Math.floor(raw)));
-            } else {
-              const raw = (holdingQty * pct) / 100;
-              if (!isFinite(raw) || raw <= 0) return;
-              setQty(isUpbit ? raw.toFixed(8).replace(/\.?0+$/, "") : String(Math.floor(raw)));
-            }
-          };
-          return (
-            <div className="mt-3 flex gap-1.5">
-              {[25, 50, 100].map((p) => (
+        <section className="panel min-w-0">
+          <PanelHead title="주문하기" />
+          <div className="space-y-3 p-4">
+            <div className="grid grid-cols-2 gap-1 rounded-[10px] p-[3px]" style={{ backgroundColor: "rgb(var(--chip) / 0.05)" }}>
+              {(["BUY", "SELL"] as const).map((sd) => (
                 <button
-                  key={p}
-                  onClick={() => apply(p)}
-                  className={`flex-1 rounded-lg py-2 text-xs font-semibold ${
-                    side === "BUY"
-                      ? "bg-up/10 text-up hover:bg-up/20"
-                      : "bg-down/10 text-down hover:bg-down/20"
+                  key={sd}
+                  onClick={() => setSide(sd)}
+                  className={`rounded-[8px] py-2 text-[14px] font-semibold transition ${
+                    side === sd
+                      ? sd === "BUY"
+                        ? "bg-up text-white"
+                        : "bg-down text-white"
+                      : "text-ink-3 hover:text-ink-2"
                   }`}
                 >
-                  {p === 100 ? (side === "BUY" ? "전량매수" : "전량매도") : `${p}%`}
+                  {sd === "BUY" ? "구매" : "판매"}
                 </button>
               ))}
             </div>
-          );
-        })()}
 
-        <div className="mt-4 flex gap-2">
-          {(
-            isOpen
-              ? (["MARKET", "LIMIT"] as const)
-              : (["SCHEDULED", "LIMIT"] as const)
-          ).map((t) => (
-            <button
-              key={t}
-              onClick={() => setOrderType(t)}
-              className={`flex-1 rounded-lg py-2 text-sm ${
-                orderType === t
-                  ? "bg-brand text-brand-fg"
-                  : "bg-bg-2 text-ink-2"
-              }`}
-            >
-              {t === "MARKET" ? "시장가" : t === "LIMIT" ? "지정가" : "예약주문"}
-            </button>
-          ))}
-        </div>
-
-        {orderType === "SCHEDULED" && (
-          <p className="mt-2 rounded-lg border border-brand/30 bg-brand/10 p-2 text-[11px] text-brand">
-            시장 마감 중입니다. 개장 직후 자동 체결되도록 예약됩니다.
-          </p>
-        )}
-
-        <div className="mt-4 space-y-3">
-          <div>
-            <label className="text-xs text-ink-3">수량</label>
-            <input
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-bg-3 bg-bg-1 px-4 py-3 text-sm outline-none focus:border-brand"
-            />
-          </div>
-          {(orderType === "LIMIT" || orderType === "SCHEDULED") && (
-            <div>
-              <label className="text-xs text-ink-3">
-                {orderType === "SCHEDULED" ? "예상 체결가 (참고용 · 개장 시 시장가로 체결)" : "지정가"}
-              </label>
-              <input
-                value={limitPrice}
-                onChange={(e) => setLimitPrice(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-bg-3 bg-bg-1 px-4 py-3 text-sm outline-none focus:border-brand"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* 예상 체결가 · 주문금액 — 원화 구분기호(,) + "원" 통일 (해외/코인도 원화 환산) */}
-        {(() => {
-          const refPrice = (() => {
-            if (
-              (orderType === "LIMIT" || orderType === "SCHEDULED") &&
-              limitPrice
-            ) {
-              const lp = Number(limitPrice);
-              if (isFinite(lp) && lp > 0) return lp;
-            }
-            return price ?? (q?.price ? Number(q.price) : 0);
-          })();
-          const qtyNum = Number(qty);
-          if (
-            !isFinite(refPrice) ||
-            refPrice <= 0 ||
-            !isFinite(qtyNum) ||
-            qtyNum <= 0
-          )
-            return null;
-          // 해외주식(USD)은 환율로 원화 환산, 국내/코인은 그대로 원화
-          const unitKrw = isUS && rate ? refPrice * rate : refPrice;
-          const totalKrw = unitKrw * qtyNum;
-          const krwCell = (v: number) =>
-            market === "UPBIT" ? fmtSmart(v) + " 원" : fmtKRW(v);
-          return (
-            <div className="mt-4 space-y-1 rounded-xl bg-bg-2 px-4 py-3 text-xs">
-              <div className="flex justify-between">
-                <span className="text-ink-3">예상 체결가</span>
-                <span className="font-semibold">{krwCell(unitKrw)}</span>
+            <div className="grid grid-cols-[72px_1fr] items-center gap-x-2 gap-y-2.5 text-[13px]">
+              <span className="font-medium text-ink-2">주문 유형</span>
+              <div className="seg">
+                {(isOpen ? (["LIMIT", "MARKET"] as const) : (["LIMIT", "SCHEDULED"] as const)).map((t) => (
+                  <button key={t} data-on={orderType === t} onClick={() => setOrderType(t)}>
+                    {t === "MARKET" ? "시장가" : t === "LIMIT" ? "지정가" : "예약"}
+                  </button>
+                ))}
               </div>
-              <div className="flex justify-between">
-                <span className="text-ink-3">예상 주문금액</span>
-                <span className="font-semibold">{krwCell(totalKrw)}</span>
-              </div>
-              {isUS && rate && (
-                <div className="pt-0.5 text-right text-[10px] text-ink-4">
-                  (${fmtNum(refPrice)} · 환율 {fmtKRW(rate)})
+
+              <span className="font-medium text-ink-2">{sideKo} 가격</span>
+              {orderType === "LIMIT" ? (
+                <div className="flex items-center gap-1">
+                  <div className="relative min-w-0 flex-1">
+                    <input
+                      value={withCommas(limitPrice)}
+                      onChange={(e) => setLimitPrice(e.target.value.replace(/,/g, ""))}
+                      inputMode="decimal"
+                      aria-label="가격"
+                      className="field pr-9 text-right font-semibold"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-3">
+                      {isUS ? "$" : "원"}
+                    </span>
+                  </div>
+                  <Stepper onMinus={() => stepPrice(-1)} onPlus={() => stepPrice(1)} label="가격" />
+                </div>
+              ) : (
+                <div className="field cursor-default !bg-bg-2 text-ink-3">
+                  {orderType === "MARKET" ? "시장가로 바로 체결돼요" : "개장하면 시장가로 체결돼요"}
                 </div>
               )}
+
+              <span className="font-medium text-ink-2">수량</span>
+              <div className="flex items-center gap-1">
+                <div className="relative min-w-0 flex-1">
+                  <input
+                    value={withCommas(qty)}
+                    onChange={(e) => setQty(e.target.value.replace(/,/g, ""))}
+                    inputMode="decimal"
+                    aria-label="수량"
+                    placeholder="수량 입력"
+                    className="field pr-9 text-right font-semibold"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-3">
+                    {isUpbit ? "개" : "주"}
+                  </span>
+                </div>
+                {!isUpbit && <Stepper onMinus={() => stepQty(-1)} onPlus={() => stepQty(1)} label="수량" />}
+              </div>
+
+              <span />
+              <div className="grid grid-cols-4 gap-1">
+                {[10, 25, 50, 100].map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => applyPct(p)}
+                    className="chip chip-on !py-1.5 disabled:opacity-40"
+                    disabled={side === "BUY" ? !(refPrice > 0 && buyCash > 0) : holdingQty <= 0}
+                  >
+                    {p === 100 ? "최대" : `${p}%`}
+                  </button>
+                ))}
+              </div>
             </div>
-          );
-        })()}
 
-        <button
-          onClick={submit}
-          disabled={submitting || !statusKnown}
-          className={`mt-5 w-full rounded-2xl py-3 text-sm font-semibold text-white disabled:opacity-60 ${
-            side === "BUY" ? "bg-up" : "bg-down"
-          }`}
-        >
-          {!statusKnown
-            ? "장 상태 확인 중…"
-            : submitting
-            ? "주문 중…"
-            : orderType === "SCHEDULED"
-            ? `${side === "BUY" ? "예약 매수" : "예약 매도"}`
-            : `${side === "BUY" ? "매수 주문" : "매도 주문"}`}
-        </button>
+            <div className="space-y-1.5 border-t border-bg-3 pt-3 text-[13px]">
+              <div className="flex justify-between">
+                <span className="text-ink-3">{side === "BUY" ? "주문 가능 금액" : "판매 가능 수량"}</span>
+                <span className="font-semibold text-ink-1">
+                  {loggedOut
+                    ? "-"
+                    : side === "BUY"
+                    ? isUS
+                      ? `$${fmtNum(cashUsd)} · ${fmtKRW(cashKrw)}`
+                      : krwCell(cashKrw)
+                    : `${fmtQty(holdingQty, market)}${isUpbit ? "개" : "주"}`}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ink-3">
+                  {orderType === "LIMIT" ? "총 주문 금액" : "예상 주문 금액"}
+                </span>
+                <span className="text-[15px] font-bold text-ink-1">
+                  {orderTotal != null ? krwCell(orderTotal) : "0원"}
+                </span>
+              </div>
+              {isUS && rate && orderTotal != null && (
+                <p className="text-right text-[11px] text-ink-4">
+                  ${fmtNum(refPrice)} × {fmtQty(qtyNum, market)}주 · 환율 {fmtKRW(rate)}
+                </p>
+              )}
+            </div>
 
-        {msg && (
-          <p className="mt-3 rounded bg-green-500/10 p-3 text-xs text-green-500">
-            {msg}
-          </p>
-        )}
-        {err && (
-          <p className="mt-3 rounded bg-red-500/10 p-3 text-xs text-red-500">
-            {err}
-          </p>
-        )}
-        {needLogin && <LoginRequired compact message={needLogin} />}
-        </div>
+            <button
+              onClick={submit}
+              disabled={submitting || !statusKnown}
+              className={`h-11 w-full rounded-[10px] text-[15px] font-semibold text-white transition hover:brightness-95 disabled:opacity-60 ${
+                side === "BUY" ? "bg-up" : "bg-down"
+              }`}
+            >
+              {!statusKnown
+                ? "장 상태 확인 중…"
+                : submitting
+                ? "주문 중…"
+                : loggedOut
+                ? `로그인하고 ${sideKo}하기`
+                : orderType === "SCHEDULED"
+                ? `예약 ${sideKo}하기`
+                : `${sideKo}하기`}
+            </button>
+            {orderType === "SCHEDULED" && nextOpen && (
+              <p className="text-center text-[12px] text-ink-3">
+                다음 개장({new Date(nextOpen).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}) 직후 자동으로 체결돼요
+              </p>
+            )}
+
+            {msg && (
+              <p className="rounded-[10px] bg-[#03b26c]/10 p-3 text-[13px] font-medium text-[#03b26c]">{msg}</p>
+            )}
+            {err && <p className="rounded-[10px] bg-up/10 p-3 text-[13px] font-medium text-up">{err}</p>}
+            {needLogin && <LoginRequired compact message={needLogin} />}
+          </div>
+        </section>
       </div>
 
-      {/* 실시간 체결 */}
-      <RecentTrades market={market} code={code} />
+      {/* 시세 (실시간 체결) */}
+      <RecentTrades market={market} code={code} prevClose={prev} />
 
       {fxOpen && pf && rate && (
         <FxModal
@@ -644,4 +661,63 @@ export default function SymbolPage({
       )}
     </div>
   );
+}
+
+/** 패널 머리 (토스증권식 회색 칩 제목) */
+function PanelHead({ title, right }: { title: string; right?: React.ReactNode }) {
+  return (
+    <div className="flex h-11 items-center justify-between border-b border-bg-3 px-3">
+      <span className="chip chip-on">{title}</span>
+      {right}
+    </div>
+  );
+}
+
+/** − / + 버튼 묶음 */
+function Stepper({ onMinus, onPlus, label }: { onMinus: () => void; onPlus: () => void; label: string }) {
+  const cls =
+    "flex h-[38px] w-8 items-center justify-center rounded-[8px] text-ink-2 transition hover:text-ink-1";
+  const bg = { backgroundColor: "rgb(var(--chip) / 0.05)" };
+  return (
+    <div className="flex shrink-0 gap-1">
+      <button aria-label={`${label} 내리기`} onClick={onMinus} className={cls} style={bg}>
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+      </button>
+      <button aria-label={`${label} 올리기`} onClick={onPlus} className={cls} style={bg}>
+        <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 6h8M6 2v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+      </button>
+    </div>
+  );
+}
+
+/** 입력칸 표시용 천 단위 쉼표 (상태값은 쉼표 없는 숫자 문자열) */
+function withCommas(v: string): string {
+  if (!v) return v;
+  const [i, d] = v.split(".");
+  const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return d !== undefined ? `${int}.${d}` : int;
+}
+
+/** 호가 단위 (KRX 2023 개편 기준 · 미국 0.01달러 · 코인은 가격대별 근사) */
+function tickSize(market: string, p: number): number {
+  if (market === "KRX") {
+    if (p < 2000) return 1;
+    if (p < 5000) return 5;
+    if (p < 20000) return 10;
+    if (p < 50000) return 50;
+    if (p < 200000) return 100;
+    if (p < 500000) return 500;
+    return 1000;
+  }
+  if (market === "UPBIT") {
+    if (p >= 1e6) return 1000;
+    if (p >= 1e5) return 100;
+    if (p >= 1e4) return 10;
+    if (p >= 1e3) return 1;
+    if (p >= 100) return 0.1;
+    if (p >= 10) return 0.01;
+    if (p >= 1) return 0.001;
+    return 0.0001;
+  }
+  return 0.01;
 }

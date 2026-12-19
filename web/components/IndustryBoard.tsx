@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { api, fmtPrice, pctClass } from "@/lib/api";
+import { api, pctClass } from "@/lib/api";
+import { useFxRate } from "@/lib/useIndicators";
+import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { fmtSidePrice } from "@/components/SymbolRow";
+import { StockLogo } from "@/components/StockLogo";
 
 type Item = {
   symbol_id: number | null;
@@ -45,6 +49,9 @@ export function IndustryBoard() {
     keepPreviousData: true,
   });
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  // 해외 가격은 홈·사이드 패널과 같은 원화/달러 설정을 따른다
+  const [showKrw] = useUsdToKrw();
+  const rate = useFxRate();
   const [marketKey, setMarketKey] = useState<MarketKey>("ALL");
 
   const groups = data || [];
@@ -69,112 +76,102 @@ export function IndustryBoard() {
     return s;
   }, [active]);
 
-  return (
-    <div className="rounded-3xl bg-bg-1 shadow-sm">
-      <div className="flex items-center justify-between border-b border-bg-3 px-6 py-4">
-        <h2 className="font-semibold">종류별 종목</h2>
-        <span className="text-[11px] text-ink-3">업종·테마별 큐레이션</span>
-      </div>
+  const activeKeyNow = active?.key || groups[0]?.key;
 
-      {isLoading && !data ? (
-        <div className="p-8 text-center text-sm text-ink-3">불러오는 중…</div>
-      ) : groups.length === 0 ? (
-        <div className="p-8 text-center text-sm text-ink-3">데이터 없음</div>
-      ) : (
-        <>
-          {/* 카테고리 탭 */}
-          <div className="thin-scroll flex gap-1 overflow-x-auto border-b border-bg-3 px-4 py-3">
-            {groups.map((g) => (
+  return (
+    <div className="panel flex min-h-[600px] flex-col lg:flex-row">
+      {/* 왼쪽 목록 (토스증권 "주식 골라보기"식) — 좁은 화면에선 가로 칩 */}
+      <aside className="shrink-0 border-b border-bg-3 lg:w-[200px] lg:border-b-0 lg:border-r">
+        <p className="hidden px-4 pb-1 pt-5 text-[14px] font-bold text-ink-1 lg:block">종류별 종목</p>
+        <p className="hidden px-4 pb-2 text-[12px] text-ink-3 lg:block">업종·테마별로 묶었어요</p>
+        <ul className="no-scrollbar flex gap-1 overflow-x-auto p-2 lg:flex-col lg:gap-0.5 lg:overflow-visible">
+          {groups.map((g) => (
+            <li key={g.key} className="shrink-0">
               <button
-                key={g.key}
                 onClick={() => {
                   setActiveKey(g.key);
                   setMarketKey("ALL");
                 }}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-xs whitespace-nowrap ${
-                  (active?.key || groups[0].key) === g.key
-                    ? "bg-ink-1 text-bg-1"
-                    : "bg-bg-2 text-ink-3 hover:bg-bg-3"
+                className={`flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-[9px] px-3 py-2 text-left text-[14px] font-medium transition ${
+                  activeKeyNow === g.key ? "bg-bg-2 font-semibold text-ink-1" : "text-ink-2 hover:bg-bg-2"
                 }`}
               >
                 {g.label}
-                <span className="ml-1 text-[10px] opacity-60">
-                  {g.items.length}
-                </span>
+                <span className="text-[12px] text-ink-4">{g.items.length}</span>
               </button>
-            ))}
-          </div>
+            </li>
+          ))}
+        </ul>
+      </aside>
 
-          {/* 시장 서브 필터 */}
-          <div className="flex items-center gap-1 border-b border-bg-3 px-4 py-2">
-            {MARKET_TABS.map((t) => {
-              const enabled = availableMarkets.has(t.key);
-              return (
-                <button
-                  key={t.key}
-                  onClick={() => enabled && setMarketKey(t.key)}
-                  disabled={!enabled}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                    marketKey === t.key
-                      ? "bg-brand/10 text-brand"
-                      : enabled
-                        ? "text-ink-3 hover:bg-bg-2"
-                        : "text-ink-3/40 cursor-not-allowed"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-            <span className="ml-auto text-[10px] text-ink-3">
-              {filteredItems.length}종목
-            </span>
-          </div>
-
-          {/* 종목 그리드 */}
-          {filteredItems.length > 0 ? (
-            <ul className="grid grid-cols-2 gap-px bg-bg-3 sm:grid-cols-3">
-              {filteredItems.map((it) => (
-                <li key={`${it.market}-${it.code}`} className="bg-bg-1">
-                  <Link
-                    href={`/symbols/${it.market}/${encodeURIComponent(it.code)}`}
-                    className="block px-4 py-3 hover:bg-bg-2"
-                  >
-                    <div className="truncate text-sm font-semibold">
-                      {it.name}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-ink-3">
-                      {it.market} · {it.code}
-                    </div>
-                    <div className="mt-1 flex items-baseline justify-between gap-2">
-                      <span className="text-sm font-semibold">
-                        {it.price !== null && isFinite(it.price)
-                          ? fmtPrice(it.price, it.market, it.currency)
-                          : "-"}
-                      </span>
-                      <span
-                        className={`text-[11px] ${
-                          it.change_pct !== null && isFinite(it.change_pct)
-                            ? pctClass(it.change_pct)
-                            : "text-ink-3"
-                        }`}
-                      >
-                        {it.change_pct !== null && isFinite(it.change_pct)
-                          ? `${it.change_pct >= 0 ? "+" : ""}${it.change_pct.toFixed(2)}%`
-                          : "-"}
-                      </span>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="p-8 text-center text-sm text-ink-3">
-              해당 시장에 종목이 없습니다
+      <section className="min-w-0 flex-1 p-4 lg:p-5">
+        {isLoading && !data ? (
+          <div className="p-8 text-center text-sm text-ink-3">불러오는 중…</div>
+        ) : groups.length === 0 || !active ? (
+          <div className="p-8 text-center text-sm text-ink-3">데이터 없음</div>
+        ) : (
+          <>
+            <h2 className="text-[20px] font-bold text-ink-1">{active.label}</h2>
+            <div className="mb-2 mt-3 flex items-center gap-2">
+              <div className="seg">
+                {MARKET_TABS.map((t) => {
+                  const enabled = availableMarkets.has(t.key);
+                  return (
+                    <button
+                      key={t.key}
+                      data-on={marketKey === t.key}
+                      onClick={() => enabled && setMarketKey(t.key)}
+                      disabled={!enabled}
+                      className="!flex-none disabled:opacity-40"
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="ml-auto text-[13px] text-ink-3">검색된 종목 · {filteredItems.length}개</span>
             </div>
-          )}
-        </>
-      )}
+
+            <div className="grid grid-cols-[28px_1fr_120px_84px] items-center gap-2 border-b border-bg-3 px-2 py-2.5 text-[13px] text-ink-3">
+              <span className="text-center">순위</span>
+              <span>종목</span>
+              <span className="text-right">현재가</span>
+              <span className="text-right">등락률</span>
+            </div>
+            {filteredItems.length > 0 ? (
+              <ul>
+                {filteredItems.map((it, i) => {
+                  const ok = it.change_pct !== null && isFinite(it.change_pct);
+                  return (
+                    <li key={`${it.market}-${it.code}`}>
+                      <Link
+                        href={`/symbols/${it.market}/${encodeURIComponent(it.code)}`}
+                        className="grid h-[52px] grid-cols-[28px_1fr_120px_84px] items-center gap-2 rounded-[10px] px-2 text-[13px] font-semibold transition hover:bg-bg-2"
+                      >
+                        <span className="text-center text-ink-2">{i + 1}</span>
+                        <span className="flex min-w-0 items-center gap-3">
+                          <StockLogo market={it.market} code={it.code} name={it.name} size={28} />
+                          <span className="truncate text-ink-1">{it.name}</span>
+                        </span>
+                        <span className="text-right text-ink-1">
+                          {it.price !== null && isFinite(it.price)
+                            ? fmtSidePrice(it.price, it.market, showKrw, rate)
+                            : "-"}
+                        </span>
+                        <span className={`text-right ${ok ? pctClass(it.change_pct as number) : "text-ink-3"}`}>
+                          {ok ? `${(it.change_pct as number) > 0 ? "+" : ""}${(it.change_pct as number).toFixed(2)}%` : "-"}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="p-8 text-center text-sm text-ink-3">해당 시장에 종목이 없습니다</div>
+            )}
+          </>
+        )}
+      </section>
     </div>
   );
 }

@@ -3,36 +3,98 @@
 @tailwind utilities;
 
 /* 라이트/다크 테마 토큰 (RGB 채널값 — Tailwind alpha 지원용).
+   값은 토스증권 웹(WTS)의 회색·파랑·빨강 팔레트를 따른다.
    .dark 클래스가 <html>에 붙으면 다크로 전환된다. */
 :root {
-  --bg-1: 248 249 251; /* 카드/표면 (순백보다 살짝 낮춘 오프화이트) */
-  --bg-2: 238 240 244; /* 페이지 배경 */
-  --bg-3: 226 229 234; /* 경계선/옅은 면 */
-  --ink-1: 25 31 40;
-  --ink-2: 78 89 104;
-  --ink-3: 139 149 161;
-  --ink-4: 176 184 193;
+  --bg-1: 255 255 255; /* 패널 */
+  --bg-2: 246 247 249; /* 페이지 배경·패널 안 옅은 면 (backgroundScreen #f6f7f9) */
+  --bg-3: 232 235 240; /* 경계선/옅은 면 (grey200) */
+  --ink-1: 25 31 40; /* grey900 */
+  --ink-2: 78 89 104; /* grey700 */
+  --ink-3: 139 149 161; /* grey500 */
+  --ink-4: 176 184 193; /* grey400 */
+  --up: 240 68 82; /* red500 — 한국식 상승 */
+  --down: 49 130 246; /* blue500 — 한국식 하락 */
+  --brand: 49 130 246;
+  --chip: 7 25 76; /* 칩·세그먼트 배경 (알파 0.04~0.06으로 사용) */
+  --line: 2 32 71; /* 패널 안쪽 테두리 (알파 0.05) */
 }
 
 .dark {
-  --bg-1: 22 24 29; /* #16181d 카드 */
-  --bg-2: 15 17 21; /* #0f1115 페이지 */
-  --bg-3: 35 38 45; /* #23262d 경계선 */
-  --ink-1: 230 232 235;
-  --ink-2: 176 184 193;
-  --ink-3: 139 149 161;
-  --ink-4: 110 118 129;
+  --bg-1: 23 23 28; /* 패널 */
+  --bg-2: 16 16 19; /* 페이지 #101013 */
+  --bg-3: 44 46 54; /* 경계선 */
+  --ink-1: 236 239 246;
+  --ink-2: 179 184 194;
+  --ink-3: 136 141 151;
+  --ink-4: 103 108 119;
+  --up: 245 68 90;
+  --down: 67 145 255;
+  --brand: 49 130 246;
+  --chip: 214 224 239;
+  --line: 213 223 244;
+}
+
+html {
+  background: rgb(var(--bg-2));
 }
 
 html,
 body {
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum";
+}
+
+/* 토스증권식 패널: 옅은 면 + 1px 안쪽 테두리 + 16px 모서리 */
+@layer components {
+  .panel {
+    @apply rounded-2xl bg-bg-1;
+    box-shadow: inset 0 0 0 1px rgb(var(--line) / 0.05);
+  }
+  .dark .panel {
+    box-shadow: inset 0 0 0 1px rgb(var(--line) / 0.08);
+  }
+  /* 작은 회색 칩 버튼 (기간·비율 버튼 등) */
+  .chip {
+    @apply inline-flex items-center justify-center rounded-[7px] px-2 py-1 text-[13px] font-semibold text-ink-2 transition;
+  }
+  .chip:hover {
+    background-color: rgb(var(--chip) / 0.04);
+  }
+  .chip-on {
+    @apply text-ink-1;
+    background-color: rgb(var(--chip) / 0.06);
+  }
+  .dark .chip-on {
+    background-color: rgb(var(--chip) / 0.12);
+  }
+  /* 세그먼트 컨트롤 (회색 트랙 + 흰 선택 칸) */
+  .seg {
+    @apply flex rounded-[9px] p-[3px];
+    background-color: rgb(var(--chip) / 0.05);
+  }
+  .dark .seg {
+    background-color: rgb(var(--chip) / 0.09);
+  }
+  .seg > button {
+    @apply flex-1 rounded-[7px] px-3 py-1.5 text-[13px] font-semibold text-ink-3 transition;
+  }
+  .seg > button[data-on="true"] {
+    @apply bg-bg-1 text-ink-1 shadow-sm;
+  }
+  .dark .seg > button[data-on="true"] {
+    @apply bg-bg-3;
+  }
+  /* 입력칸 */
+  .field {
+    @apply w-full rounded-[9px] border border-bg-3 bg-bg-1 px-3 py-2 text-sm text-ink-1 outline-none transition placeholder:text-ink-4 focus:border-brand;
+  }
 }
 
 /* 가격/등락 변동 플래시 (빨강=상승, 파랑=하락, 부드럽게 사라짐) */
 @keyframes flash-up {
   0% {
-    background-color: rgba(255, 77, 77, 0.5);
+    background-color: rgb(var(--up) / 0.35);
   }
   100% {
     background-color: transparent;
@@ -40,7 +102,7 @@ body {
 }
 @keyframes flash-down {
   0% {
-    background-color: rgba(49, 130, 246, 0.5);
+    background-color: rgb(var(--down) / 0.35);
   }
   100% {
     background-color: transparent;
@@ -68,4 +130,10 @@ body {
 }
 .thin-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

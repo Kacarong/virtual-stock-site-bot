@@ -503,40 +503,49 @@ async def status() -> dict:
     return out
 
 
+_ind_cache: tuple[float, list[dict]] | None = None
+_IND_FRESH = 30.0
+
+
 @router.get("/indicators")
 async def indicators() -> list[dict]:
-    """상단 지표바용: 나스닥(yfinance) + 코스피(Toss). 실패 항목은 생략."""
+    """하단·홈 지표바용: 나스닥·S&P 500·달러 환율(yfinance) + 코스피·코스닥(Toss).
+    실패 항목은 생략. 30초 캐시 (모든 화면이 15초마다 부르므로 외부 호출을 줄인다)."""
     import asyncio as _asyncio
 
     from ..services.history import _yf_history
     from ..services.sources import yfinance_src as _yf
 
-    async def _nasdaq() -> dict | None:
+    global _ind_cache
+    if _ind_cache and time.time() - _ind_cache[0] < _IND_FRESH:
+        return _ind_cache[1]
+
+    async def _yf_index(ticker: str, key: str, label: str, currency: str) -> dict | None:
         try:
-            q = await _yf.fetch_quote("^IXIC")
+            q = await _yf.fetch_quote(ticker)
             if not q:
                 return None
             price = float(q["price"])
             prev = float(q.get("prev_close") or price)
-            hist = await _yf_history("NASDAQ", "^IXIC", "1mo", "1d")
+            hist = await _yf_history("NASDAQ", ticker, "1mo", "1d")
             spark = [float(r["close"]) for r in hist][-30:]
             return {
-                "key": "NASDAQ",
-                "label": "나스닥",
+                "key": key,
+                "label": label,
                 "price": price,
                 "change_pct": ((price - prev) / prev * 100) if prev else 0.0,
                 "spark": spark,
-                "currency": "USD",
+                "currency": currency,
             }
         except Exception:
             return None
 
-    async def _kospi() -> dict | None:
+    async def _toss_index(symbol: str, label: str) -> dict | None:
         try:
-            candles = await _toss.fetch_index_candles("KOSPI", "1d", 30)
-            prices = await _toss.fetch_index_prices(["KOSPI"])
-            if prices.get("KOSPI"):
-                last = float(prices["KOSPI"])
+            candles = await _toss.fetch_index_candles(symbol, "1d", 30)
+            prices = await _toss.fetch_index_prices([symbol])
+            if prices.get(symbol):
+                last = float(prices[symbol])
             elif candles:
                 last = float(candles[-1]["close"])
             else:
@@ -544,8 +553,8 @@ async def indicators() -> list[dict]:
             prev = float(candles[-2]["close"]) if len(candles) >= 2 else last
             spark = [float(r["close"]) for r in candles][-30:]
             return {
-                "key": "KOSPI",
-                "label": "코스피",
+                "key": symbol,
+                "label": label,
                 "price": last,
                 "change_pct": ((last - prev) / prev * 100) if prev else 0.0,
                 "spark": spark,
@@ -554,8 +563,17 @@ async def indicators() -> list[dict]:
         except Exception:
             return None
 
-    results = await _asyncio.gather(_nasdaq(), _kospi())
-    return [r for r in results if r]
+    results = await _asyncio.gather(
+        _toss_index("KOSPI", "코스피"),
+        _toss_index("KOSDAQ", "코스닥"),
+        _yf_index("^IXIC", "NASDAQ", "나스닥", "USD"),
+        _yf_index("^GSPC", "SP500", "S&P 500", "USD"),
+        _yf_index("USDKRW=X", "USDKRW", "달러 환율", "KRW"),
+    )
+    out = [r for r in results if r]
+    if out:
+        _ind_cache = (time.time(), out)
+    return out
 
 
 # 호가/체결 stale-while-revalidate 캐시 — 첫 로딩만 외부 호출, 이후 폴링·재진입은 즉시.

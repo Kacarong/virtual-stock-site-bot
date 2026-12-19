@@ -17,6 +17,13 @@ type Candle = {
   volume?: number;
 };
 
+// 토스증권 차트 색 (globals.css의 --up/--down 값과 같게 유지)
+function palette(dark: boolean) {
+  return dark
+    ? { bg: "#17171C", text: "#888D97", grid: "#222329", up: "#F5445A", down: "#4391FF" }
+    : { bg: "#FFFFFF", text: "#6B7684", grid: "#F2F4F6", up: "#F04452", down: "#3182F6" };
+}
+
 type Props = {
   data: Candle[];
   /** 가격 배수 — USD 캔들을 KRW로 표시할 때 환율 등을 곱함. 기본 1 */
@@ -77,15 +84,17 @@ export function Chart({
 
   useEffect(() => {
     if (!ref.current) return;
-    const bgColor = isDark ? "#16181D" : "#F8F9FB";
-    const textColor = isDark ? "#B0B8C1" : "#4E5968";
-    const gridColor = isDark ? "#23262D" : "#E6E9EE";
+    const pal = palette(isDark);
+    const bgColor = pal.bg;
+    const textColor = pal.text;
+    const gridColor = pal.grid;
     const chart = createChart(ref.current, {
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: bgColor },
         textColor: textColor,
-        fontFamily: "Pretendard, ui-sans-serif, system-ui",
+        fontFamily: "'Pretendard Variable', Pretendard, -apple-system, sans-serif",
+        fontSize: 11,
       },
       grid: {
         horzLines: { color: gridColor },
@@ -150,10 +159,10 @@ export function Chart({
 
     // 메인 캔들 (한국식 상승=빨강, 하락=파랑)
     const candle = chart.addCandlestickSeries({
-      upColor: "#FF4D4D",
-      downColor: "#3182F6",
-      wickUpColor: "#FF4D4D",
-      wickDownColor: "#3182F6",
+      upColor: pal.up,
+      downColor: pal.down,
+      wickUpColor: pal.up,
+      wickDownColor: pal.down,
       borderVisible: false,
     });
     // lightweight-charts는 시간축을 UTC로 렌더 → 로컬(KST 등) 표시를 위해
@@ -177,7 +186,7 @@ export function Chart({
       const volume = chart.addHistogramSeries({
         priceFormat: { type: "volume" },
         priceScaleId: "", // 오버레이
-        color: "#3182F6",
+        color: pal.down,
         // 오른쪽 축의 마지막 값 라벨은 가격 포맷("원")으로 찍혀 헷갈리므로 숨김
         lastValueVisible: false,
         priceLineVisible: false,
@@ -190,7 +199,7 @@ export function Chart({
           time: (d.time + tz) as any,
           value: isNum(d.volume) ? (d.volume as number) : 0,
           // 양봉=빨강, 음봉=파랑 (반투명)
-          color: d.close >= d.open ? "#FF4D4D88" : "#3182F688",
+          color: (d.close >= d.open ? pal.up : pal.down) + "66",
         })) as any
       );
       volumeRef.current = volume;
@@ -299,12 +308,12 @@ export function Chart({
           volumeRef.current.update({
             time: t as any,
             value: d.volume,
-            color: bar.close >= bar.open ? "#FF4D4D88" : "#3182F688",
+            color: (bar.close >= bar.open ? palette(isDark).up : palette(isDark).down) + "66",
           });
         }
       } catch {}
     }
-  }, [tail, priceScale, intervalSec]);
+  }, [tail, priceScale, intervalSec, isDark]);
 
   return <div ref={ref} className="h-[420px] w-full" />;
 }

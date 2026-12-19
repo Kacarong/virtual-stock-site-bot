@@ -1,8 +1,8 @@
 import "./globals.css";
 import type { Metadata } from "next";
-import { Footer } from "@/components/Footer";
-import { MyInvestmentPanel } from "@/components/MyInvestmentPanel";
+import { BottomBar } from "@/components/BottomBar";
 import { Nav } from "@/components/Nav";
+import { RemotePanel } from "@/components/RemotePanel";
 import { SupportNotifications } from "@/components/SupportNotifications";
 import { SwrProvider } from "@/components/SwrProvider";
 import { TradeAnnouncer } from "@/components/TradeAnnouncer";
@@ -22,22 +22,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             __html: `try{var t=localStorage.getItem('theme');if(t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches)){document.documentElement.classList.add('dark')}}catch(e){}`,
           }}
         />
+        {/* 본문 글꼴: Pretendard (토스 전용 글꼴 대신 쓰는 공개 글꼴) */}
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+        />
       </head>
       <body className="min-h-screen bg-bg-2 font-sans text-ink-1">
         <SwrProvider>
           <TradeAnnouncer />
           <SupportNotifications />
-          <Nav />
-          <div className="flex w-full gap-6 px-6 py-6">
-            <main className="min-w-0 flex-1">{children}</main>
-            {/* 오른쪽 상시 "내 투자" 패널 (Toss 스타일, lg 이상에서 표시) */}
-            <aside className="hidden w-80 shrink-0 lg:block">
-              <div className="sticky top-20">
-                <MyInvestmentPanel />
-              </div>
-            </aside>
+          <div className="flex w-full">
+            <div className="flex min-h-screen min-w-0 flex-1 flex-col">
+              <Nav />
+              <main className="min-w-0 flex-1 px-3 pt-2 sm:px-4">{children}</main>
+              <BottomBar />
+            </div>
+            {/* 오른쪽 사이드 패널 (내 투자 · 관심 · 최근 본) — lg 이상 */}
+            <RemotePanel />
           </div>
-          <Footer />
         </SwrProvider>
       </body>
     </html>

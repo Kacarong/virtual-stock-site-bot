@@ -24,7 +24,7 @@ export function ThemeToggle() {
       onClick={toggle}
       aria-label="라이트/다크 전환"
       title={dark ? "라이트 모드로" : "다크 모드로"}
-      className="flex h-8 w-8 items-center justify-center rounded-lg border border-bg-3 text-ink-2 transition hover:bg-bg-2"
+      className="flex h-9 w-9 items-center justify-center rounded-full text-ink-3 transition hover:bg-bg-2 hover:text-ink-1"
     >
       {dark ? (
         // sun

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import useSWR from "swr";
 import { api, fmtNum, pctClass } from "@/lib/api";
+import { StockLogo } from "@/components/StockLogo";
 
 const fetcher = (u: string) => api(u);
 
@@ -35,10 +36,13 @@ function WatchRow({
       : null;
   return (
     <li className="flex items-center justify-between px-6 py-4 hover:bg-bg-2">
-      <Link href={`/symbols/${w.market}/${w.code}`} className="flex-1">
+      <Link href={`/symbols/${w.market}/${w.code}`} className="flex flex-1 items-center gap-3">
+        <StockLogo market={w.market} code={w.code} name={w.name} size={36} />
+        <div>
         <div className="font-semibold">{w.name}</div>
         <div className="text-xs text-ink-3">
           {w.market} · {w.code}
+        </div>
         </div>
       </Link>
       <div className="text-right">
@@ -104,13 +108,13 @@ export default function Watchlist() {
   }));
 
   return (
-    <div className="rounded-3xl bg-bg-1 shadow-sm">
+    <div className="panel">
       <div className="border-b border-bg-3 px-6 py-4">
         <h2 className="font-semibold">관심 종목</h2>
       </div>
       {!data?.length ? (
         <div className="p-8 text-center text-sm text-ink-3">
-          관심 종목 없음. 종목 페이지에서 ★ 추가하세요.
+          관심 종목이 없어요. 종목 화면이나 목록의 하트를 눌러 담아보세요.
         </div>
       ) : (
         <div className="divide-y divide-bg-3">

@@ -22,7 +22,7 @@ export function LoginRequired({
     );
   }
   return (
-    <div className="rounded-3xl bg-bg-1 p-10 text-center shadow-sm">
+    <div className="panel p-10 text-center">
       <p className="text-sm text-ink-2">{message}</p>
       <Link
         href="/login"

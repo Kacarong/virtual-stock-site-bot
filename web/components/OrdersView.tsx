@@ -55,7 +55,7 @@ export function OrdersView() {
       </div>
 
       {tab === "trades" ? (
-        <div className="overflow-x-auto rounded-2xl bg-bg-1 shadow-sm">
+        <div className="overflow-x-auto panel">
           {!trades?.length ? (
             <div className="p-8 text-center text-sm text-ink-3">체결 내역 없음</div>
           ) : (
@@ -79,7 +79,7 @@ export function OrdersView() {
                     </td>
                     <td className="px-4 py-2">{t.name}</td>
                     <td className={`px-4 py-2 ${t.side === "BUY" ? "text-up" : "text-down"}`}>
-                      {t.side === "BUY" ? "매수" : "매도"}
+                      {t.side === "BUY" ? "구매" : "판매"}
                     </td>
                     <td className="px-4 py-2 text-right">{fmtNum(t.price, 2)}</td>
                     <td className="px-4 py-2 text-right">{fmtNum(t.qty, 8)}</td>
@@ -96,7 +96,7 @@ export function OrdersView() {
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl bg-bg-1 shadow-sm">
+        <div className="overflow-x-auto panel">
           {!orders?.length ? (
             <div className="p-8 text-center text-sm text-ink-3">주문 없음</div>
           ) : (
@@ -121,7 +121,7 @@ export function OrdersView() {
                     </td>
                     <td className="px-4 py-2">{o.name}</td>
                     <td className={`px-4 py-2 ${o.side === "BUY" ? "text-up" : "text-down"}`}>
-                      {o.side === "BUY" ? "매수" : "매도"}
+                      {o.side === "BUY" ? "구매" : "판매"}
                     </td>
                     <td className="px-4 py-2 text-ink-3">{o.order_type}</td>
                     <td className="px-4 py-2 text-right">{fmtNum(o.qty, 8)}</td>

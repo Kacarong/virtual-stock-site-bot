@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { api, fmtSmart } from "@/lib/api";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { StockLogo } from "@/components/StockLogo";
 
 type Row = {
   market: string;
@@ -19,15 +20,6 @@ type Row = {
   symbol_id?: number | null;
   industry?: string | null;
   buy_ratio?: number | null;
-};
-
-type Indicator = {
-  key: string;
-  label: string;
-  price: number;
-  change_pct: number;
-  spark: number[];
-  currency: string;
 };
 
 type MarketKey = "KRX" | "US" | "UPBIT";
@@ -61,18 +53,16 @@ const SORTS: { key: Sort; label: string }[] = [
   { key: "market_cap", label: "시가총액" },
 ];
 
-const UP = "#FF4D4D";
-const DOWN = "#3182F6";
-
 function fmtCompact(n?: number | null): string {
   if (n == null) return "-";
   const v = Number(n);
   if (!isFinite(v) || v <= 0) return "-";
   const a = Math.abs(v);
-  if (a >= 1e12) return (v / 1e12).toFixed(1) + "조";
-  if (a >= 1e8) return (v / 1e8).toFixed(1) + "억";
-  if (a >= 1e4) return (v / 1e4).toFixed(1) + "만";
-  return Math.round(v).toLocaleString();
+  const f = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  if (a >= 1e12) return f(v / 1e12) + "조원";
+  if (a >= 1e8) return f(v / 1e8) + "억원";
+  if (a >= 1e4) return f(v / 1e4) + "만원";
+  return Math.round(v).toLocaleString() + "원";
 }
 
 function fmtPriceCell(
@@ -100,30 +90,6 @@ function pctText(n?: number | null): { t: string; c: string } {
   const sign = v > 0 ? "+" : "";
   const c = v > 0 ? "text-up" : v < 0 ? "text-down" : "text-ink-3";
   return { t: `${sign}${v.toFixed(2)}%`, c };
-}
-
-function Spark({ data }: { data: number[] }) {
-  if (!data || data.length < 2) return null;
-  const w = 96;
-  const h = 34;
-  const min = Math.min(...data);
-  const max = Math.max(...data);
-  const rng = max - min || 1;
-  const up = data[data.length - 1] >= data[0];
-  const pts = data
-    .map((v, i) => `${(i / (data.length - 1)) * w},${h - ((v - min) / rng) * h}`)
-    .join(" ");
-  return (
-    <svg width={w} height={h} className="overflow-visible">
-      <polyline
-        points={pts}
-        fill="none"
-        stroke={up ? UP : DOWN}
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 // 가격(trigger) 변동 시 등락률 셀에 배경 플래시. 색은 틱 방향이 아니라
@@ -158,100 +124,10 @@ function PctFlash({
     <div className="text-right">
       <span
         key={n}
-        className={`inline-block rounded px-1.5 py-0.5 font-medium ${colorClass} ${flashClass}`}
+        className={`inline-block rounded-[4px] px-2 py-0.5 ${colorClass} ${flashClass}`}
       >
         {text}
       </span>
-    </div>
-  );
-}
-
-const TOSS_LOGO = (code: string) =>
-  `https://static.toss.im/png-icons/securities/icn-sec-fill-${code}.png`;
-
-// 고화질 로고 후보를 순서대로 시도하고, 전부 실패하면 첫 글자로 대체.
-function logoCandidates(row: Row, coinLogos?: Record<string, string>): string[] {
-  if (row.market === "UPBIT") {
-    const coin = row.code.replace(/^KRW-/, "");
-    const cg = coinLogos?.[row.code];
-    return [...(cg ? [cg] : []), `https://static.upbit.com/logos/${coin}.png`];
-  }
-  if (row.market === "KRX") {
-    // 우선주(005935 등)는 토스에 로고가 없어 보통주(005930) 로고를 쓴다.
-    const common = row.code.slice(0, -1) + "0";
-    return common !== row.code
-      ? [TOSS_LOGO(row.code), TOSS_LOGO(common)]
-      : [TOSS_LOGO(row.code)];
-  }
-  const t = encodeURIComponent(row.code);
-  return [
-    TOSS_LOGO(row.code),
-    `https://assets.parqet.com/logos/symbol/${t}?format=png&size=256`,
-    `https://financialmodelingprep.com/image-stock/${t}.png`,
-  ];
-}
-
-function Logo({ row }: { row: Row }) {
-  const isCoin = row.market === "UPBIT";
-  const { data: coinLogos, error } = useSWR<Record<string, string>>(
-    isCoin ? "/market/coin-logos" : null,
-    fetcher,
-    { revalidateOnFocus: false, dedupingInterval: 600000 }
-  );
-  const [idx, setIdx] = useState(0);
-  // 코인은 고화질 맵을 받은 뒤에 시도해야 저화질 업비트 로고가 먼저 뜨지 않는다.
-  const waiting = isCoin && !coinLogos && !error;
-  const urls = waiting ? [] : logoCandidates(row, coinLogos);
-  const url = urls[idx];
-  if (!url)
-    return (
-      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-bg-3 text-[11px] text-ink-2">
-        {row.name.slice(0, 1)}
-      </div>
-    );
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      key={url}
-      src={url}
-      alt=""
-      width={28}
-      height={28}
-      className="h-7 w-7 shrink-0 rounded-full bg-white object-contain"
-      onError={() => setIdx((i) => i + 1)}
-    />
-  );
-}
-
-function IndicatorBar() {
-  const { data } = useSWR<Indicator[]>("/market/indicators", fetcher, {
-    refreshInterval: 15000,
-    keepPreviousData: true,
-  });
-  const items = data || [];
-  if (items.length === 0) return null;
-  return (
-    <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-      {items.map((it) => {
-        const p = pctText(it.change_pct);
-        const priceStr =
-          it.currency === "USD"
-            ? it.price.toLocaleString(undefined, { maximumFractionDigits: 2 })
-            : Math.round(it.price).toLocaleString();
-        return (
-          <div
-            key={it.key}
-            className="flex items-center justify-between rounded-2xl border border-bg-3 bg-bg-1 px-5 py-4"
-          >
-            <div>
-              <div className="text-sm text-ink-3">{it.label}</div>
-              <div className="mt-1 text-xl font-bold text-ink-1">{priceStr}</div>
-              <div className={`mt-0.5 text-sm ${p.c}`}>{p.t}</div>
-            </div>
-            <Spark data={it.spark} />
-          </div>
-        );
-      })}
     </div>
   );
 }
@@ -349,95 +225,70 @@ export function LiveDashboard() {
   // 코인은 시가총액·산업 컬럼 제외 → 그리드 트랙도 시장별로 다르게
   const isUpbit = market === "UPBIT";
   const gridCols = isUpbit
-    ? "grid-cols-[24px_24px_1fr_96px_64px] sm:grid-cols-[28px_32px_1fr_120px_90px_110px] lg:grid-cols-[28px_32px_1fr_120px_90px_110px_120px]"
-    : "grid-cols-[24px_24px_1fr_96px_64px] sm:grid-cols-[28px_32px_1fr_120px_90px_110px_110px] lg:grid-cols-[28px_32px_1fr_120px_90px_110px_110px_120px] xl:grid-cols-[28px_32px_1fr_120px_90px_110px_110px_120px_130px]";
+    ? "grid-cols-[20px_20px_1fr_96px_72px] sm:grid-cols-[24px_28px_1fr_120px_96px_110px] lg:grid-cols-[24px_28px_1fr_120px_96px_110px_120px]"
+    : "grid-cols-[20px_20px_1fr_96px_72px] sm:grid-cols-[24px_28px_1fr_120px_96px_110px_110px] lg:grid-cols-[24px_28px_1fr_120px_96px_110px_110px_120px] xl:grid-cols-[24px_28px_1fr_120px_96px_110px_110px_120px_130px]";
 
   return (
-    <div>
-      <div className="mb-5 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-ink-1">실시간 차트</h1>
-      </div>
-
-      <IndicatorBar />
-
-      {/* 시장 탭 */}
-      <div className="mb-3 flex gap-2">
-        {MARKETS.map((m) => (
-          <button
-            key={m.key}
-            onClick={() => {
-              setMarket(m.key);
-              if (m.key === "UPBIT" && NON_UPBIT_SORTS.includes(sort))
-                setSort("value");
-            }}
-            className={`rounded-full px-4 py-1.5 text-sm font-semibold transition ${
-              market === m.key
-                ? "bg-ink-1 text-bg-1"
-                : "bg-bg-3 text-ink-3 hover:text-ink-1"
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {/* 정렬 칩 + (해외) 원화/달러 토글 */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-        {sortsForMarket.map((s) => (
-          <button
-            key={s.key}
-            onClick={() => setSort(s.key)}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-              sort === s.key
-                ? "bg-bg-3 text-ink-1"
-                : "bg-bg-1 text-ink-3 hover:text-ink-2"
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
+    <section>
+      {/* 시장 탭 + 정렬 탭 (토스증권식 회색 트랙 세그먼트) */}
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="seg">
+          {MARKETS.map((m) => (
+            <button
+              key={m.key}
+              data-on={market === m.key}
+              onClick={() => {
+                setMarket(m.key);
+                if (m.key === "UPBIT" && NON_UPBIT_SORTS.includes(sort)) setSort("value");
+              }}
+              className="!flex-none"
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <div className="seg no-scrollbar max-w-full overflow-x-auto">
+          {sortsForMarket.map((s) => (
+            <button
+              key={s.key}
+              data-on={sort === s.key}
+              onClick={() => setSort(s.key)}
+              className="!flex-none whitespace-nowrap"
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
         {market === "US" && (
-          <div className="flex gap-1">
-            <button
-              onClick={() => setShowKrw(true)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                showKrw ? "bg-ink-1 text-bg-1" : "bg-bg-1 text-ink-3"
-              }`}
-            >
-              원화
+          <div className="seg ml-auto w-[76px]">
+            <button data-on={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
+              $
             </button>
-            <button
-              onClick={() => setShowKrw(false)}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                !showKrw ? "bg-ink-1 text-bg-1" : "bg-bg-1 text-ink-3"
-              }`}
-            >
-              달러
+            <button data-on={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
+              원
             </button>
           </div>
         )}
       </div>
 
       {/* 랭킹 테이블 */}
-      <div className="overflow-hidden rounded-2xl border border-bg-3 bg-bg-1">
-        <div className={`grid ${gridCols} items-center gap-2 border-b border-bg-3 px-3 py-3 text-xs text-ink-3 sm:px-4`}>
+      <div>
+        <div
+          className={`grid ${gridCols} items-center gap-2 border-b border-bg-3 px-2 py-2.5 text-[13px] text-ink-3`}
+        >
           <div />
-          <div>순위</div>
+          <div className="text-center">순위</div>
           <div>종목</div>
           <div className="text-right">현재가</div>
           <div className="text-right">등락률</div>
           <div className="hidden text-right sm:block">거래대금</div>
           {!isUpbit && <div className="hidden text-right sm:block">시가총액</div>}
-          <div className="hidden text-center lg:block">거래 비율</div>
-          {!isUpbit && <div className="hidden xl:block">산업</div>}
+          <div className="hidden text-center lg:block">구매·판매 비율</div>
+          {!isUpbit && <div className="hidden pl-2 xl:block">산업</div>}
         </div>
 
         {(isLoading || transitioning) && rows.length === 0 && (
-          <div className="px-4 py-10 text-center text-sm text-ink-3">
-            불러오는 중…
-          </div>
+          <div className="px-4 py-10 text-center text-sm text-ink-3">불러오는 중…</div>
         )}
         {!isLoading && !transitioning && rows.length === 0 && (
           <div className="px-4 py-10 text-center text-sm text-ink-3">
@@ -450,39 +301,34 @@ export function LiveDashboard() {
           const lv = isUpbit ? live[row.code] : undefined;
           const dispRow = lv ? { ...row, price: lv.price } : row;
           const p = pctText(lv ? lv.change_pct : row.change_pct);
+          const watchedRow = !!row.symbol_id && watchedSet.has(row.symbol_id);
           return (
             <Link
               key={`${row.market}-${row.code}`}
               href={`/symbols/${row.market}/${encodeURIComponent(row.code)}`}
-              className={`grid ${gridCols} items-center gap-2 border-b border-bg-3 px-3 py-3 text-sm transition last:border-0 hover:bg-bg-2 sm:px-4`}
+              className={`grid ${gridCols} h-[52px] items-center gap-2 rounded-[10px] px-2 text-[13px] font-semibold transition hover:bg-bg-2`}
             >
               <span
                 role="button"
+                aria-label={watchedRow ? "관심 종목에서 빼기" : "관심 종목에 담기"}
                 onClick={(e) => toggleWatch(e, row.symbol_id)}
-                className={`cursor-pointer text-center text-base leading-none ${
-                  row.symbol_id && watchedSet.has(row.symbol_id)
-                    ? "text-up"
-                    : "text-ink-4 hover:text-up"
+                className={`flex cursor-pointer justify-center ${
+                  watchedRow ? "text-up" : "text-ink-4/70 hover:text-ink-3"
                 }`}
               >
-                {row.symbol_id && watchedSet.has(row.symbol_id) ? "♥" : "♡"}
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z" />
+                </svg>
               </span>
-              <div className="text-ink-3">{i + 1}</div>
-              <div className="flex min-w-0 items-center gap-2.5">
+              <div className="text-center text-ink-2">{i + 1}</div>
+              <div className="flex min-w-0 items-center gap-3">
                 {/* 좁은 화면에선 로고를 숨겨 종목명 자리를 확보 */}
                 <div className="hidden shrink-0 sm:block">
-                  <Logo row={row} />
+                  <StockLogo market={row.market} code={row.code} name={row.name} size={28} />
                 </div>
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-ink-1">
-                    {row.name}
-                  </div>
-                  <div className="text-[11px] text-ink-3">{row.code}</div>
-                </div>
+                <span className="truncate text-ink-1">{row.name}</span>
               </div>
-              <div className="text-right font-medium text-ink-1">
-                {fmtPriceCell(dispRow, showKrw, rate)}
-              </div>
+              <div className="text-right text-ink-1">{fmtPriceCell(dispRow, showKrw, rate)}</div>
               <PctFlash
                 key={`${market}-${sort}`}
                 trigger={dispRow.price ?? null}
@@ -490,27 +336,21 @@ export function LiveDashboard() {
                 text={p.t}
                 colorClass={p.c}
               />
-              <div className="hidden text-right text-ink-3 sm:block">
-                {fmtCompact(row.value)}
-              </div>
+              <div className="hidden text-right text-ink-2 sm:block">{fmtCompact(row.value)}</div>
               {!isUpbit && (
-                <div className="hidden text-right text-ink-3 sm:block">
-                  {fmtCompact(row.market_cap)}
-                </div>
+                <div className="hidden text-right text-ink-2 sm:block">{fmtCompact(row.market_cap)}</div>
               )}
               <div className="hidden lg:block">
                 {typeof row.buy_ratio === "number" ? (
-                  <div className="flex items-center gap-1">
-                    <span className="w-5 text-right text-[10px] font-medium text-up">
+                  <div className="flex items-center gap-1.5 px-1">
+                    <span className="w-5 text-right text-[11px] font-semibold text-up">
                       {Math.round(row.buy_ratio * 100)}
                     </span>
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-down/40">
-                      <div
-                        className="h-full rounded-full bg-up"
-                        style={{ width: `${row.buy_ratio * 100}%` }}
-                      />
+                    <div className="flex h-1 flex-1 overflow-hidden rounded-full">
+                      <div className="h-full bg-up" style={{ width: `${row.buy_ratio * 100}%` }} />
+                      <div className="h-full flex-1 bg-down" />
                     </div>
-                    <span className="w-5 text-[10px] font-medium text-down">
+                    <span className="w-5 text-[11px] font-semibold text-down">
                       {100 - Math.round(row.buy_ratio * 100)}
                     </span>
                   </div>
@@ -519,9 +359,9 @@ export function LiveDashboard() {
                 )}
               </div>
               {!isUpbit && (
-                <div className="hidden xl:block">
+                <div className="hidden min-w-0 pl-2 xl:block">
                   {row.industry ? (
-                    <span className="inline-block truncate rounded bg-bg-3 px-2 py-0.5 text-[11px] text-ink-2">
+                    <span className="inline-block max-w-full truncate rounded-[6px] bg-bg-2 px-2 py-0.5 text-[12px] font-medium text-ink-3">
                       {row.industry}
                     </span>
                   ) : null}
@@ -532,9 +372,9 @@ export function LiveDashboard() {
         })}
       </div>
 
-      <p className="mt-4 text-center text-xs text-ink-4">
+      <p className="mt-4 text-center text-[12px] text-ink-4">
         시세·랭킹·로고 제공: 토스증권 · 2초마다 자동 갱신
       </p>
-    </div>
+    </section>
   );
 }

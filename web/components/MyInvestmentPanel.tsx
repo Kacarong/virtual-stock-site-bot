@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { FxModal } from "@/components/FxModal";
-import { api, fmtKRW, fmtPrice, fmtUSD, pctClass } from "@/lib/api";
+import { api, fmtKRW, fmtPrice, fmtUSD, isUnauthorized, pctClass } from "@/lib/api";
+import { StockLogo } from "@/components/StockLogo";
 
 type Holding = {
   symbol_id: number;
@@ -47,122 +48,110 @@ export function MyInvestmentPanel() {
   });
   const [fxOpen, setFxOpen] = useState(false);
 
-  // 미로그인(401) 등 → 패널 숨김
-  if (error) return null;
-  if (!data)
+  if (isUnauthorized(error))
     return (
-      <div className="rounded-2xl bg-bg-1 p-5 text-sm text-ink-3 shadow-sm">
-        내 투자 불러오는 중…
+      <div className="flex flex-col items-center gap-3 px-4 py-16 text-center">
+        <p className="text-[14px] text-ink-3">내 투자를 보려면 로그인이 필요해요</p>
+        <Link
+          href="/login"
+          className="rounded-[8px] px-3 py-1.5 text-[13px] font-semibold text-ink-1"
+          style={{ backgroundColor: "rgb(var(--chip) / 0.06)" }}
+        >
+          로그인하기
+        </Link>
       </div>
     );
+  if (error) return null;
+  if (!data)
+    return <p className="px-4 py-10 text-center text-[13px] text-ink-3">불러오는 중…</p>;
 
   const s = data.summary;
+  const pnl = Number(s.total_pnl_krw);
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl bg-bg-1 p-5 shadow-sm">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold">내 투자</h3>
-          <button
-            onClick={() => setFxOpen(true)}
-            className="rounded-lg bg-bg-2 px-2.5 py-1 text-xs text-ink-2 hover:bg-bg-3"
-          >
-            환전
-          </button>
-        </div>
-        <p className="mt-3 text-2xl font-bold">{fmtKRW(s.total_assets_krw)}</p>
-        <p className={`text-sm ${pctClass(s.total_pnl_pct)}`}>
-          평가손익 {fmtKRW(s.total_pnl_krw)} ({Number(s.total_pnl_pct).toFixed(2)}
-          %)
+    <div className="px-1">
+      <div className="px-3 pb-4 pt-1">
+        <p className="text-[13px] text-ink-3">총 자산</p>
+        <p className="mt-0.5 text-[22px] font-bold text-ink-1">{fmtKRW(s.total_assets_krw)}</p>
+        <p className={`text-[13px] font-medium ${pctClass(s.total_pnl_pct)}`}>
+          {pnl > 0 ? "+" : ""}
+          {fmtKRW(s.total_pnl_krw)} ({Number(s.total_pnl_pct).toFixed(2)}%)
         </p>
-        <div className="mt-4 grid grid-cols-2 gap-2">
-          <div className="rounded-xl bg-bg-2 p-3">
-            <p className="text-[11px] text-ink-3">원화</p>
-            <p className="text-sm font-semibold">{fmtKRW(data.cash_krw)}</p>
+        <div className="mt-3 space-y-1.5 rounded-[12px] bg-bg-2 px-3 py-2.5 text-[13px]">
+          <div className="flex justify-between">
+            <span className="text-ink-3">원화</span>
+            <span className="font-semibold text-ink-1">{fmtKRW(data.cash_krw)}</span>
           </div>
-          <div className="rounded-xl bg-bg-2 p-3">
-            <p className="text-[11px] text-ink-3">달러</p>
-            <p className="text-sm font-semibold">{fmtUSD(data.cash_usd)}</p>
+          <div className="flex justify-between">
+            <span className="text-ink-3">달러</span>
+            <span className="font-semibold text-ink-1">{fmtUSD(data.cash_usd)}</span>
           </div>
         </div>
+        <button
+          onClick={() => setFxOpen(true)}
+          className="mt-2 w-full rounded-[9px] py-2 text-[13px] font-semibold text-ink-2 transition hover:brightness-95"
+          style={{ backgroundColor: "rgb(var(--chip) / 0.05)" }}
+        >
+          환전하기
+        </button>
       </div>
 
-      <div className="rounded-2xl bg-bg-1 p-4 shadow-sm">
-        <h4 className="mb-2 text-sm font-semibold">보유 종목</h4>
+      <div className="border-t border-bg-3 pt-3">
+        <h4 className="px-3 pb-1 text-[13px] font-semibold text-ink-3">보유 종목</h4>
         {data.holdings.length === 0 ? (
-          <p className="py-6 text-center text-xs text-ink-3">
-            보유 종목이 없어요
-          </p>
+          <p className="py-6 text-center text-[13px] text-ink-3">보유 종목이 없어요</p>
         ) : (
-          <div className="space-y-3">
-            {HOLDING_GROUPS.map((g) => {
-              const items = data.holdings.filter((h) =>
-                g.markets.includes(h.market)
-              );
-              if (items.length === 0) return null;
-              return (
-                <div
-                  key={g.key}
-                  className="border-t border-bg-3 pt-2 first:border-0 first:pt-0"
-                >
-                  <p className="mb-1 text-[11px] font-semibold text-ink-3">
-                    {g.label}
-                  </p>
-                  <ul className="divide-y divide-bg-3">
-                    {items.map((h) => (
-                      <li key={h.symbol_id}>
-                        <Link
-                          href={`/symbols/${h.market}/${encodeURIComponent(
-                            h.code
-                          )}`}
-                          className="flex items-center justify-between py-2 hover:opacity-80"
-                        >
-                          <span className="min-w-0 truncate text-sm">
-                            {h.name}
+          HOLDING_GROUPS.map((g) => {
+            const items = data.holdings.filter((h) => g.markets.includes(h.market));
+            if (items.length === 0) return null;
+            return (
+              <div key={g.key} className="pb-1">
+                <p className="px-3 pt-2 text-[11px] font-semibold text-ink-4">{g.label}</p>
+                <ul>
+                  {items.map((h) => (
+                    <li key={h.symbol_id}>
+                      <Link
+                        href={`/symbols/${h.market}/${encodeURIComponent(h.code)}`}
+                        className="flex items-center gap-3 rounded-[10px] px-3 py-2 transition hover:bg-bg-2"
+                      >
+                        <StockLogo market={h.market} code={h.code} name={h.name} size={32} />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink-1">
+                          {h.name}
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="block text-[13px] font-semibold text-ink-1">
+                            {fmtPrice(h.value, h.market, h.currency)}
                           </span>
-                          <span className="ml-2 shrink-0 text-right">
-                            <span className="block text-sm font-medium">
-                              {fmtPrice(h.value, h.market, h.currency)}
-                            </span>
-                            <span
-                              className={`block text-[11px] ${pctClass(
-                                h.pnl_pct
-                              )}`}
-                            >
-                              {Number(h.pnl_pct) >= 0 ? "+" : ""}
-                              {Number(h.pnl_pct).toFixed(2)}%
-                            </span>
+                          <span className={`block text-[12px] font-medium ${pctClass(h.pnl_pct)}`}>
+                            {Number(h.pnl_pct) > 0 ? "+" : ""}
+                            {Number(h.pnl_pct).toFixed(2)}%
                           </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })
         )}
       </div>
 
-      <div className="rounded-2xl bg-bg-1 p-4 shadow-sm">
-        <h4 className="mb-2 text-sm font-semibold">주문내역</h4>
+      <div className="mt-2 border-t border-bg-3 pt-3">
+        <div className="flex items-center justify-between px-3 pb-1">
+          <h4 className="text-[13px] font-semibold text-ink-3">대기 중인 주문</h4>
+          <Link href="/orders" className="text-[12px] text-ink-3 hover:text-ink-2">
+            전체 보기
+          </Link>
+        </div>
         {!pending?.length ? (
-          <p className="py-6 text-center text-xs text-ink-3">
-            대기중인 주문이 없어요
-          </p>
+          <p className="py-6 text-center text-[13px] text-ink-3">대기 중인 주문이 없어요</p>
         ) : (
-          <ul className="divide-y divide-bg-3">
+          <ul>
             {pending.slice(0, 6).map((o) => (
-              <li
-                key={o.id}
-                className="flex items-center justify-between py-2 text-sm"
-              >
-                <span className="min-w-0 truncate">{o.name}</span>
-                <span
-                  className={
-                    o.side === "BUY" ? "shrink-0 text-up" : "shrink-0 text-down"
-                  }
-                >
-                  {o.side === "BUY" ? "매수" : "매도"}
+              <li key={o.id} className="flex items-center justify-between px-3 py-2 text-[13px]">
+                <span className="min-w-0 truncate font-medium text-ink-1">{o.name}</span>
+                <span className={`shrink-0 font-semibold ${o.side === "BUY" ? "text-up" : "text-down"}`}>
+                  {o.side === "BUY" ? "구매" : "판매"}
                 </span>
               </li>
             ))}

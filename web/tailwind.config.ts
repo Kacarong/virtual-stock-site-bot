@@ -13,14 +13,13 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // 토스 스타일 팔레트
+        // 토스증권 팔레트 (globals.css의 CSS 변수 참조)
         brand: {
-          DEFAULT: "#3182F6",
+          DEFAULT: "rgb(var(--brand) / <alpha-value>)",
           fg: "#FFFFFF",
         },
-        up: "#FF4D4D",   // 한국식: 상승 빨강
-        down: "#3182F6", // 한국식: 하락 파랑
-        // 라이트/다크 테마 토큰 (globals.css의 CSS 변수 참조)
+        up: "rgb(var(--up) / <alpha-value>)", // 한국식: 상승 빨강
+        down: "rgb(var(--down) / <alpha-value>)", // 한국식: 하락 파랑
         ink: {
           1: "rgb(var(--ink-1) / <alpha-value>)",
           2: "rgb(var(--ink-2) / <alpha-value>)",
@@ -34,7 +33,15 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["Pretendard", "ui-sans-serif", "system-ui", "sans-serif"],
+        sans: [
+          "Pretendard Variable",
+          "Pretendard",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Apple SD Gothic Neo",
+          "Noto Sans KR",
+          "sans-serif",
+        ],
       },
     },
   },

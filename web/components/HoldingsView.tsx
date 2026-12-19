@@ -5,6 +5,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { api, fmtKRW, fmtPrice, fmtQty, isUnauthorized, pctClass } from "@/lib/api";
 import { LoginRequired } from "@/components/LoginRequired";
+import { StockLogo } from "@/components/StockLogo";
 
 type Holding = {
   symbol_id: number;
@@ -55,7 +56,7 @@ function GroupSection({ title, items }: { title: string; items: Holding[] }) {
   if (items.length === 0) return null;
   const sumKrw = items.reduce((s, h) => s + Number(h.value_krw || 0), 0);
   return (
-    <div className="rounded-3xl bg-bg-1 shadow-sm">
+    <div className="panel">
       <div className="flex items-center justify-between border-b border-bg-3 px-6 py-3">
         <h3 className="font-semibold">{title}</h3>
         <div className="text-xs text-ink-3">
@@ -67,20 +68,21 @@ function GroupSection({ title, items }: { title: string; items: Holding[] }) {
           <li key={h.symbol_id}>
             <Link
               href={`/symbols/${h.market}/${encodeURIComponent(h.code)}`}
-              className="flex items-center justify-between px-6 py-3 hover:bg-bg-2"
+              className="flex items-center gap-3 px-5 py-3 hover:bg-bg-2"
             >
-              <div>
-                <div className="font-semibold">{h.name}</div>
-                <div className="text-[11px] text-ink-3">
+              <StockLogo market={h.market} code={h.code} name={h.name} size={36} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[15px] font-semibold">{h.name}</div>
+                <div className="truncate text-[12px] text-ink-3">
                   {h.market} · {h.code} · {fmtQty(h.qty, h.market)}주 ·
                   평균 {fmtPrice(h.avg_cost, h.market, h.currency)}
                 </div>
               </div>
-              <div className="text-right">
-                <div className="font-semibold">
+              <div className="shrink-0 text-right">
+                <div className="text-[15px] font-semibold">
                   {fmtPrice(h.value, h.market, h.currency)}
                 </div>
-                <div className={`text-[11px] ${pctClass(h.pnl_pct)}`}>
+                <div className={`text-[12px] font-medium ${pctClass(h.pnl_pct)}`}>
                   {Number(h.pnl_pct) >= 0 ? "+" : ""}
                   {Number(h.pnl_pct).toFixed(2)}%
                 </div>
@@ -109,7 +111,7 @@ function RealizedCard() {
 
   const total = data ? Number(data.total_krw) : 0;
   return (
-    <div className="rounded-3xl bg-bg-1 p-5 shadow-sm">
+    <div className="panel p-5">
       <div className="flex items-center justify-between">
         <h3 className="font-semibold">실현손익</h3>
         <div className="flex gap-1">
@@ -139,7 +141,7 @@ function RealizedCard() {
         {fmtKRW(total)}
       </p>
       <p className="text-[11px] text-ink-3">
-        매도 시점에 확정된 손익 누계 (원화 환산)
+        판매 시점에 확정된 손익 누계 (원화 환산)
       </p>
 
       {supportTotal > 0 && (
@@ -217,7 +219,7 @@ export function HoldingsView() {
   return (
     <div className="space-y-4">
       {/* 평가손익 요약 */}
-      <div className="rounded-3xl bg-bg-1 p-5 shadow-sm">
+      <div className="panel p-5">
         <p className="text-xs text-ink-3">총 평가 (원화 환산)</p>
         <p className="mt-1 text-2xl font-bold">{fmtKRW(s.total_value_krw)}</p>
         <p className={`mt-1 text-sm ${pctClass(s.total_pnl_pct)}`}>
@@ -247,7 +249,7 @@ export function HoldingsView() {
       <RealizedCard />
 
       {data.holdings.length === 0 ? (
-        <div className="rounded-3xl bg-bg-1 p-8 text-center text-sm text-ink-3 shadow-sm">
+        <div className="panel p-8 text-center text-sm text-ink-3">
           보유 종목이 없습니다.
         </div>
       ) : (

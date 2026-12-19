@@ -115,7 +115,7 @@ export default function Admin() {
       )}
 
       {/* 지원금 지급 — 모든 유저에게 현금 + 입장 알림 */}
-      <div className="rounded-2xl bg-bg-1 p-6 shadow-sm">
+      <div className="panel p-6">
         <h2 className="font-semibold">🎁 전체 유저 지원금 지급</h2>
         <p className="mt-1 text-xs text-ink-3">
           모든 유저에게 원화 지원금을 지급하고, 각 유저 입장 시 알림을 띄웁니다.
@@ -152,7 +152,7 @@ export default function Admin() {
         </button>
       </div>
 
-      <div className="overflow-hidden rounded-2xl bg-bg-1 shadow-sm">
+      <div className="overflow-hidden panel">
         <table className="w-full text-sm">
           <thead className="bg-bg-2 text-xs text-ink-3">
             <tr>
@@ -195,7 +195,7 @@ export default function Admin() {
       </div>
 
       {sel && (
-        <div className="rounded-2xl bg-bg-1 p-6 shadow-sm">
+        <div className="panel p-6">
           <h2 className="font-semibold">사용자 #{sel} 잔고 조정</h2>
           <div className="mt-4 grid grid-cols-2 gap-3">
             <select

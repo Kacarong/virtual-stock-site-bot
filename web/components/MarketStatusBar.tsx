@@ -15,38 +15,35 @@ const fetcher = (u: string) => api(u);
 
 const LABELS: { key: string; label: string }[] = [
   { key: "KRX", label: "국내" },
-  { key: "NASDAQ", label: "나스닥" },
-  { key: "NYSE", label: "NYSE" },
+  { key: "NASDAQ", label: "해외" },
   { key: "UPBIT", label: "코인" },
 ];
 
+/** 토스증권식 장 상태 표시 (● 국내 장 닫힘 ● 해외 정규장 …) */
 export function MarketStatusBar() {
   const { data } = useSWR<Status>("/market/status", fetcher, {
     refreshInterval: 15000,
     keepPreviousData: true,
   });
   return (
-    <div className="flex flex-wrap gap-2 rounded-2xl bg-bg-1 px-4 py-2 shadow-sm">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {LABELS.map((m) => {
-        const open = data?.[m.key]?.open ?? (m.key === "UPBIT");
-        const session = data?.[m.key]?.session;
+        const st = data?.[m.key];
+        const open = st?.open ?? m.key === "UPBIT";
+        const text =
+          m.key === "UPBIT" ? "24시간" : st?.session || (open ? "장 열림" : "장 닫힘");
         return (
           <span
             key={m.key}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              open
-                ? "bg-green-100 text-green-700"
-                : "bg-red-100 text-red-700"
-            }`}
+            className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-ink-1"
             title={
-              !open && data?.[m.key]?.next_open
-                ? "다음 개장: " +
-                  new Date(data[m.key].next_open as string).toLocaleString("ko-KR")
+              !open && st?.next_open
+                ? "다음 개장: " + new Date(st.next_open).toLocaleString("ko-KR")
                 : ""
             }
           >
-            <span>{open ? "●" : "○"}</span>
-            {m.label} {session || (open ? "거래가능" : "거래불가")}
+            <span className={`h-1.5 w-1.5 rounded-full ${open ? "bg-[#03b26c]" : "bg-ink-4"}`} />
+            {m.label} {text}
           </span>
         );
       })}
