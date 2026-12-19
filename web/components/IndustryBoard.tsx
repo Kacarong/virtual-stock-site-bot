@@ -104,7 +104,7 @@ export function IndustryBoard() {
         </ul>
       </aside>
 
-      <section className="min-w-0 flex-1 p-4 lg:p-5">
+      <section className="min-w-0 flex-1 p-3 sm:p-4 lg:p-5">
         {isLoading && !data ? (
           <div className="p-8 text-center text-sm text-ink-3">불러오는 중…</div>
         ) : groups.length === 0 || !active ? (
@@ -132,8 +132,8 @@ export function IndustryBoard() {
               <span className="ml-auto text-[13px] text-ink-3">검색된 종목 · {filteredItems.length}개</span>
             </div>
 
-            <div className="grid grid-cols-[28px_1fr_120px_84px] items-center gap-2 border-b border-bg-3 px-2 py-2.5 text-[13px] text-ink-3">
-              <span className="text-center">순위</span>
+            <div className="grid grid-cols-[22px_minmax(0,1fr)_88px_56px] items-center gap-1.5 sm:grid-cols-[28px_minmax(0,1fr)_120px_84px] sm:gap-2 border-b border-bg-3 px-1 py-2.5 text-[13px] text-ink-3 sm:px-2">
+              <span className="whitespace-nowrap text-center">순위</span>
               <span>종목</span>
               <span className="text-right">현재가</span>
               <span className="text-right">등락률</span>
@@ -146,10 +146,10 @@ export function IndustryBoard() {
                     <li key={`${it.market}-${it.code}`}>
                       <Link
                         href={`/symbols/${it.market}/${encodeURIComponent(it.code)}`}
-                        className="grid h-[52px] grid-cols-[28px_1fr_120px_84px] items-center gap-2 rounded-[10px] px-2 text-[13px] font-semibold transition hover:bg-bg-2"
+                        className="grid h-[52px] grid-cols-[22px_minmax(0,1fr)_88px_56px] items-center gap-1.5 sm:grid-cols-[28px_minmax(0,1fr)_120px_84px] sm:gap-2 rounded-[10px] px-1 text-[13px] font-semibold transition hover:bg-bg-2 sm:px-2"
                       >
                         <span className="text-center text-ink-2">{i + 1}</span>
-                        <span className="flex min-w-0 items-center gap-3">
+                        <span className="flex min-w-0 items-center gap-2 sm:gap-3">
                           <StockLogo market={it.market} code={it.code} name={it.name} size={28} />
                           <span className="truncate text-ink-1">{it.name}</span>
                         </span>

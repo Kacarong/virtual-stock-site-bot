@@ -268,27 +268,37 @@ export default function SymbolPage({
     if (displayName && displayName !== code) addRecent({ market, code, name: displayName });
   }, [market, code, displayName]);
 
-  // 시세 요약 (1일 범위 · 52주 범위 · 거래량) — 일봉으로 계산. 일봉을 보고 있으면 같은 요청을 공유한다.
+  // 시세 요약 — 1일 범위·거래량은 일봉 마지막 봉, 52주 범위는 주봉으로 계산한다.
+  // (코인 일봉은 최대 200개라 1년을 못 덮는다. 주봉은 200주까지 와서 52주를 덮는다.)
   const { data: daily } = useSWR<Candle[]>(
     `/market/history/${market}/${code}?interval=1d`,
     fetcher,
     { refreshInterval: 60000 }
   );
+  const { data: weekly } = useSWR<Candle[]>(
+    `/market/history/${market}/${code}?interval=1w`,
+    fetcher,
+    { refreshInterval: 300000 }
+  );
   const stats = (() => {
     if (!daily || daily.length === 0) return null;
     const rows = [...daily].sort((x, y) => x.time - y.time);
     const last = rows[rows.length - 1];
-    const yearAgo = last.time - 365 * 86400;
-    const year = rows.filter((r) => r.time >= yearAgo);
     const dayLow = price != null ? Math.min(last.low, price) : last.low;
     const dayHigh = price != null ? Math.max(last.high, price) : last.high;
-    return {
-      dayLow,
-      dayHigh,
-      yLow: Math.min(...year.map((r) => r.low), dayLow),
-      yHigh: Math.max(...year.map((r) => r.high), dayHigh),
-      volume: last.volume ?? null,
-    };
+    // 52주: 주봉이 최근 1년을 다 덮을 때만 표시 (모자라면 틀린 범위 대신 숨김)
+    let yLow: number | null = null;
+    let yHigh: number | null = null;
+    if (weekly && weekly.length > 0) {
+      const w = [...weekly].sort((x, y) => x.time - y.time);
+      const from = w[w.length - 1].time - 52 * 7 * 86400;
+      if (w[0].time <= from) {
+        const year = w.filter((r) => r.time >= from);
+        yLow = Math.min(...year.map((r) => r.low), dayLow);
+        yHigh = Math.max(...year.map((r) => r.high), dayHigh);
+      }
+    }
+    return { dayLow, dayHigh, yLow, yHigh, volume: last.volume ?? null };
   })();
 
   // 화면 표시 통화 (해외 주식을 원화로 볼 때 환율 적용)
@@ -331,8 +341,16 @@ export default function SymbolPage({
   function stepPrice(dir: 1 | -1) {
     const cur = Number(limitPrice) || refPrice;
     if (!(cur > 0)) return;
-    const t = tickSize(market, cur);
-    const next = Math.max(t, Math.round((cur + dir * t) / t) * t);
+    let next: number;
+    if (dir > 0) {
+      // 올릴 때: 현재 가격대의 호가 단위 (199,900 → 200,000, 200,000 → 200,500)
+      const t = tickSize(market, cur);
+      next = Math.floor(cur / t + 1e-9) * t + t;
+    } else {
+      // 내릴 때: 바로 아래 가격대의 호가 단위 (200,000 → 199,900)
+      const t = tickSize(market, cur * (1 - 1e-9));
+      next = Math.max(t, Math.ceil(cur / t - 1e-9) * t - t);
+    }
     setLimitPrice(String(Number(next.toFixed(8))));
   }
 
@@ -373,7 +391,7 @@ export default function SymbolPage({
             </span>
             {change !== null && changePct !== null && (
               <span className={`text-[14px] font-medium ${pctClass(changePct.toString())}`}>
-                <span className="text-ink-3">{isUpbit ? "24시간 전보다" : "전일보다"} </span>
+                <span className="text-ink-3">{isUpbit ? "전일(오전 9시 기준)보다" : "전일보다"} </span>
                 {change > 0 ? "+" : change < 0 ? "-" : ""}
                 {showP(Math.abs(change))} ({Math.abs(changePct).toFixed(2)}%)
               </span>
@@ -389,12 +407,14 @@ export default function SymbolPage({
                 {showP(stats.dayLow)} ~ {showP(stats.dayHigh)}
               </dd>
             </div>
-            <div className="shrink-0">
-              <dt className="text-ink-3">52주 범위</dt>
-              <dd className="mt-0.5 font-semibold text-ink-1">
-                {showP(stats.yLow)} ~ {showP(stats.yHigh)}
-              </dd>
-            </div>
+            {stats.yLow != null && stats.yHigh != null && (
+              <div className="shrink-0">
+                <dt className="text-ink-3">52주 범위</dt>
+                <dd className="mt-0.5 font-semibold text-ink-1">
+                  {showP(stats.yLow)} ~ {showP(stats.yHigh)}
+                </dd>
+              </div>
+            )}
             {stats.volume != null && stats.volume > 0 && (
               <div className="shrink-0">
                 <dt className="text-ink-3">거래량</dt>
