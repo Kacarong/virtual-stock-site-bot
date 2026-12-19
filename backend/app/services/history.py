@@ -182,6 +182,16 @@ async def _upbit_history(code: str, interval: Interval) -> list[dict]:
     if interval == "all":
         rows = await _upbit.fetch_candles(code, unit="1d", count=200)
         return _upbit_normalize(rows)
+    if interval == "1d":
+        # 일봉은 한 번에 200개뿐이라 두 번 받아 1년 이상(52주 범위 계산용)을 채운다.
+        rows = await _upbit.fetch_candles(code, unit="1d", count=200)
+        if len(rows) >= 200:
+            oldest = min(r["candle_date_time_utc"] for r in rows)
+            older = await _upbit.fetch_candles(code, unit="1d", count=200, to=oldest)
+            rows = rows + older
+        out = _upbit_normalize(rows)
+        dedup = {r["time"]: r for r in out}
+        return [dedup[t] for t in sorted(dedup)]
     unit_map = {"1m": "1m", "5m": "5m", "1h": "60m", "1d": "1d"}
     unit = unit_map.get(interval, "1d")
     rows = await _upbit.fetch_candles(code, unit=unit, count=200)

@@ -10,6 +10,7 @@ import { api, fmtPrice, fmtQty, pctClass, fmtKRW, fmtSmart, fmtNum, isUnauthoriz
 import { LoginRequired } from "@/components/LoginRequired";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
 import { addRecent } from "@/lib/recent";
+import { range52w } from "@/lib/range52w";
 import { StockLogo } from "@/components/StockLogo";
 
 type Quote = {
@@ -268,17 +269,12 @@ export default function SymbolPage({
     if (displayName && displayName !== code) addRecent({ market, code, name: displayName });
   }, [market, code, displayName]);
 
-  // 시세 요약 — 1일 범위·거래량은 일봉 마지막 봉, 52주 범위는 주봉으로 계산한다.
-  // (코인 일봉은 최대 200개라 1년을 못 덮는다. 주봉은 200주까지 와서 52주를 덮는다.)
+  // 시세 요약 — 1일 범위·거래량은 일봉 마지막 봉, 52주 범위는 최근 52주 일봉으로 계산한다.
+  // (코인 일봉은 서버가 두 번 받아 1년 이상 준다. 1년치가 없으면 52주 범위를 숨긴다.)
   const { data: daily } = useSWR<Candle[]>(
     `/market/history/${market}/${code}?interval=1d`,
     fetcher,
     { refreshInterval: 60000 }
-  );
-  const { data: weekly } = useSWR<Candle[]>(
-    `/market/history/${market}/${code}?interval=1w`,
-    fetcher,
-    { refreshInterval: 300000 }
   );
   const stats = (() => {
     if (!daily || daily.length === 0) return null;
@@ -286,19 +282,8 @@ export default function SymbolPage({
     const last = rows[rows.length - 1];
     const dayLow = price != null ? Math.min(last.low, price) : last.low;
     const dayHigh = price != null ? Math.max(last.high, price) : last.high;
-    // 52주: 주봉이 최근 1년을 다 덮을 때만 표시 (모자라면 틀린 범위 대신 숨김)
-    let yLow: number | null = null;
-    let yHigh: number | null = null;
-    if (weekly && weekly.length > 0) {
-      const w = [...weekly].sort((x, y) => x.time - y.time);
-      const from = w[w.length - 1].time - 52 * 7 * 86400;
-      if (w[0].time <= from) {
-        const year = w.filter((r) => r.time >= from);
-        yLow = Math.min(...year.map((r) => r.low), dayLow);
-        yHigh = Math.max(...year.map((r) => r.high), dayHigh);
-      }
-    }
-    return { dayLow, dayHigh, yLow, yHigh, volume: last.volume ?? null };
+    const y = range52w(rows, [dayLow, dayHigh]);
+    return { dayLow, dayHigh, yLow: y?.low ?? null, yHigh: y?.high ?? null, volume: last.volume ?? null };
   })();
 
   // 화면 표시 통화 (해외 주식을 원화로 볼 때 환율 적용)

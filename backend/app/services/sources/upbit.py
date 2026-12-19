@@ -25,8 +25,11 @@ async def fetch_markets() -> list[dict]:
     return [m for m in all_mk if m["market"].startswith("KRW-")]
 
 
-async def fetch_candles(code: str, unit: str = "1d", count: int = 200) -> list[dict]:
-    """캔들 조회. unit: 1d / 1m / 5m / 15m / 60m / weeks / months."""
+async def fetch_candles(
+    code: str, unit: str = "1d", count: int = 200, to: str | None = None
+) -> list[dict]:
+    """캔들 조회. unit: 1d / 1m / 5m / 15m / 60m / weeks / months.
+    to: 이 시각(UTC, "YYYY-MM-DDTHH:MM:SS") 이전 캔들만 (페이지 넘기기용)."""
     if unit == "1d":
         url = f"{BASE}/v1/candles/days"
         params = {"market": code, "count": min(count, 200)}
@@ -42,6 +45,8 @@ async def fetch_candles(code: str, unit: str = "1d", count: int = 200) -> list[d
         params = {"market": code, "count": min(count, 200)}
     else:
         return []
+    if to:
+        params["to"] = to
     try:
         async with httpx.AsyncClient(timeout=10) as c:
             r = await c.get(url, params=params)
