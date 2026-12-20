@@ -124,4 +124,5 @@ async def run_pollers() -> None:
         _poll_market("KRX"),
         _poll_market("NASDAQ"),
         _poll_market("NYSE"),
+        _poll_market("AMEX"),
     )

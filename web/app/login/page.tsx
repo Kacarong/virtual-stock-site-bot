@@ -101,7 +101,7 @@ export default function Login() {
         )}
 
         {error && (
-          <p className="mt-3 rounded bg-red-50 p-3 text-xs text-red-700">{error}</p>
+          <p className="mt-3 rounded-[10px] bg-up/10 p-3 text-xs font-medium text-up">{error}</p>
         )}
       </div>
     </div>

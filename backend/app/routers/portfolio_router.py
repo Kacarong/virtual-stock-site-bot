@@ -26,7 +26,7 @@ router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
 class FxSwapBody(BaseModel):
     direction: Literal["KRW_TO_USD", "USD_TO_KRW"]
-    amount: Decimal = Field(gt=0)  # 출금 통화 기준 금액
+    amount: Decimal = Field(gt=0, le=Decimal("1000000000000"))  # 출금 통화 기준 금액 (1조 상한)
 
 
 @router.post("/fx")
@@ -328,7 +328,7 @@ async def realized(
     """매도 시점의 실현 손익 합계.
 
     각 사용자의 (BUY/SELL) 체결을 시간순으로 재생:
-    - BUY: qty 누적 + 가중평균 단가 업데이트
+    - BUY: qty 누적 + 가중평균 단가 업데이트 (매수 수수료 포함 — 산 값 그대로 팔아도 수수료만큼 손실)
     - SELL: 실현 PnL = (체결가 - avg_cost) * qty - fee - tax
     - 매도 후 잔여 qty=0이면 avg_cost 리셋
 
@@ -371,7 +371,7 @@ async def realized(
         if o.side == "BUY":
             new_qty = st["qty"] + qty
             if new_qty > 0:
-                st["avg"] = (st["avg"] * st["qty"] + price * qty) / new_qty
+                st["avg"] = (st["avg"] * st["qty"] + price * qty + (t.fee or Decimal("0"))) / new_qty
             st["qty"] = new_qty
         else:  # SELL
             avg = st["avg"]

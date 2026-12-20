@@ -26,6 +26,7 @@ _ERR_KO = {
     "side must be BUY or SELL": "주문 방향이 잘못되었습니다.",
     "invalid order_type": "주문 유형이 잘못되었습니다.",
     "qty must be positive": "수량은 0보다 커야 합니다.",
+    "qty must be whole shares": "주식은 1주 단위로 주문할 수 있습니다.",
     "limit_price required for LIMIT": "지정가 주문에는 가격이 필요합니다.",
     "scheduled_at required for SCHEDULED": "예약 시각이 필요합니다.",
     "order not found": "주문을 찾을 수 없습니다.",

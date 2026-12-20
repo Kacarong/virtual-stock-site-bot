@@ -49,7 +49,12 @@ export async function api<T = any>(
     let msg = `API ${r.status}`;
     try {
       const j = await r.json();
-      msg = j.detail || msg;
+      // 검증 오류(422)는 detail이 [{msg, loc, …}] 배열이라 그대로 쓰면 "[object Object]"가 된다
+      if (Array.isArray(j.detail)) {
+        msg = j.detail.map((d: any) => d?.msg).filter(Boolean).join(", ") || "입력값을 확인해 주세요.";
+      } else if (typeof j.detail === "string") {
+        msg = j.detail;
+      }
     } catch {}
     if (r.status === 401 && isGet) unauthorizedPaths.add(path);
     throw new ApiError(r.status, msg);
@@ -115,7 +120,9 @@ export function fmtPrice(
   const cur = (currency || "").toUpperCase();
   if (cur === "USD" || m === "NASDAQ" || m === "NYSE" || m === "AMEX") {
     const sign = n < 0 ? "-" : "";
-    return sign + "$" + Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    return (
+      sign + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    );
   }
   if (m === "UPBIT") {
     return fmtSmart(n) + "원";

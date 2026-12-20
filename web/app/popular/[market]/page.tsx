@@ -5,6 +5,7 @@ import { useState } from "react";
 import useSWR from "swr";
 import { api, fmtPrice, pctClass } from "@/lib/api";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { useFxRate } from "@/lib/useIndicators";
 
 type Row = {
   market: string;
@@ -68,12 +69,8 @@ export default function PopularDetailPage({
     }
   );
 
-  const { data: fx } = useSWR<{ usdkrw: string }>(
-    market === "US" ? "/portfolio" : null,
-    fetcher,
-    { refreshInterval: 60000 }
-  );
-  const rate = fx?.usdkrw ? Number(fx.usdkrw) : null;
+  // 공개 지표 환율 — 비로그인이어도 원화 표시가 되도록 (포트폴리오 환율은 로그인해야 받는다)
+  const rate = useFxRate();
 
   return (
     <div className="space-y-4">

@@ -19,7 +19,7 @@ from loguru import logger
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from ..auth import admin_required, current_user
+from ..auth import admin_required
 from ..db import get_db
 from ..models import Price, Symbol, User
 from ..services.industries import industries as industries_svc
@@ -350,6 +350,8 @@ async def quote(market: str, code: str, db: Session = Depends(get_db)) -> dict:
     from ..services.quotes import _spawn_refresh
 
     mkt = market.upper()
+    if mkt not in ("KRX", "NASDAQ", "NYSE", "AMEX", "UPBIT"):
+        raise HTTPException(status_code=404, detail="unknown market")
     sym = (
         db.query(Symbol)
         .filter(Symbol.market == mkt, Symbol.code == code)
@@ -402,6 +404,10 @@ async def quote(market: str, code: str, db: Session = Depends(get_db)) -> dict:
             display_name = info["name"]
             if sym:
                 sym.name = display_name
+            elif info.get("market") != mkt:
+                # URL의 시장과 Toss가 알려 준 시장이 다르면 종목을 만들지 않는다
+                # (예: /quote/KRX/AAPL → 달러 가격을 원화로 거래하는 KRX 종목이 생기던 문제).
+                pass
             else:
                 sym = Symbol(
                     code=code,
@@ -480,7 +486,7 @@ async def status() -> dict:
             asyncio.create_task(refresh_sessions(_c))
 
     out = {}
-    for m in ("KRX", "NASDAQ", "NYSE", "UPBIT"):
+    for m in ("KRX", "NASDAQ", "NYSE", "AMEX", "UPBIT"):
         info: dict = {
             "open": is_market_open(m),
             "session": market_session(m),  # 데이마켓/프리마켓/정규장/애프터마켓/장마감/24시간
@@ -782,7 +788,7 @@ async def manual_sync(_admin: User = Depends(admin_required)) -> dict:
 
 
 @router.get("/debug")
-async def debug(_user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+async def debug(_admin: User = Depends(admin_required), db: Session = Depends(get_db)) -> dict:
     """진단: 외부 소스 / DB 상태."""
     import asyncio as _asyncio
 

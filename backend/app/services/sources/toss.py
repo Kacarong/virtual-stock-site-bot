@@ -9,7 +9,8 @@
       market 구분 없이 그대로 전달한다.
 
 TOSS_CLIENT_ID / TOSS_CLIENT_SECRET 미설정 시 모든 호출은 graceful None/[] 반환.
-전일종가(prev_close)는 기준가 = 현재가 세션 직전 KRX 종가(KIS/yfinance 일봉)로 구해 캐싱한다 (/prices엔 basePrice가 없음).
+전일종가(prev_close)는 /prices에 basePrice가 없어 직접 구해 캐싱한다: 국내 = 현재가 세션 직전 KRX 종가(KIS/yfinance 일봉),
+미국 = 가격 세션(뉴욕 기준) 이전 마지막 Toss 일봉 종가.
 """
 from __future__ import annotations
 
@@ -17,8 +18,9 @@ import asyncio
 import fcntl
 import json
 import os
+import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -29,6 +31,7 @@ from loguru import logger
 from ...config import settings
 
 _KST = ZoneInfo("Asia/Seoul")
+_ET = ZoneInfo("America/New_York")
 
 
 def _base() -> str:
@@ -193,13 +196,16 @@ async def _authed_get(path: str, params: dict, *, retries: int = 2):
 
 # --- 현재가 ---------------------------------------------------------
 
-async def _fetch_price_rows(codes: list[str]) -> dict[str, tuple[Decimal, Decimal | None]]:
-    """/api/v1/prices 배치 호출. {code: (lastPrice, basePrice)}.
+async def _fetch_price_rows(
+    codes: list[str],
+) -> dict[str, tuple[Decimal, Decimal | None, str | None]]:
+    """/api/v1/prices 배치 호출. {code: (lastPrice, basePrice, timestamp)}.
 
-    국내는 KRX+넥스트레이드 통합 가격(장 마감 뒤엔 넥스트레이드 가격). basePrice=기준가(전일 KRX 종가)."""
+    국내는 KRX+넥스트레이드 통합 가격(장 마감 뒤엔 넥스트레이드 가격). basePrice=기준가(전일 KRX 종가).
+    timestamp = 마지막 체결 시각(ISO, +09:00)."""
     if not codes:
         return {}
-    out: dict[str, tuple[Decimal, Decimal | None]] = {}
+    out: dict[str, tuple[Decimal, Decimal | None, str | None]] = {}
     for i in range(0, len(codes), 200):  # 최대 200개/콜
         chunk = codes[i : i + 200]
         rows = await _authed_get("/api/v1/prices", {"symbols": ",".join(chunk)}) or []
@@ -209,7 +215,11 @@ async def _fetch_price_rows(codes: list[str]) -> dict[str, tuple[Decimal, Decima
             if sym and lp is not None:
                 try:
                     bp = row.get("basePrice")
-                    out[sym] = (Decimal(str(lp)), Decimal(str(bp)) if bp not in (None, "", 0) else None)
+                    out[sym] = (
+                        Decimal(str(lp)),
+                        Decimal(str(bp)) if bp not in (None, "", 0) else None,
+                        row.get("timestamp"),
+                    )
                 except Exception:
                     pass
     return out
@@ -217,7 +227,7 @@ async def _fetch_price_rows(codes: list[str]) -> dict[str, tuple[Decimal, Decima
 
 async def _fetch_last_prices(codes: list[str]) -> dict[str, Decimal]:
     """/api/v1/prices 배치 호출. {code: lastPrice}."""
-    return {c: p for c, (p, _b) in (await _fetch_price_rows(codes)).items()}
+    return {c: row[0] for c, row in (await _fetch_price_rows(codes)).items()}
 
 
 # code → (조회한 KST 날짜, 현재가 세션 날짜, prev_close, 조회 시각).
@@ -265,6 +275,44 @@ async def _prev_close(code: str) -> Decimal | None:
     return pc
 
 
+def _is_krx_code(code: str) -> bool:
+    """국내 종목코드(005930, 0197X0 …)인지. 미국 티커는 영문으로 시작한다."""
+    return bool(re.fullmatch(r"\d[0-9A-Z]{5}", code))
+
+
+# code → (가격의 미국 세션 날짜, 전일 종가)
+_us_prev_close_cache: dict[str, tuple[str, Decimal]] = {}
+
+
+def _us_session(ts: str | None) -> str:
+    """미국 가격의 세션 날짜(뉴욕 기준). 데이마켓(뉴욕 20:00~익일 04:00)은 다음 날 세션이라
+    4시간을 더해 날짜를 읽는다 — 프리마켓 04:00·애프터마켓 ~20:00은 그날 그대로."""
+    try:
+        dt = datetime.fromisoformat(ts) if ts else datetime.now(_ET)
+    except ValueError:
+        dt = datetime.now(_ET)
+    return (dt.astimezone(_ET) + timedelta(hours=4)).strftime("%Y-%m-%d")
+
+
+async def _prev_close_us(code: str, ts: str | None) -> Decimal | None:
+    """미국 종목 전일 종가 = 가격 세션 이전 마지막 정규장 일봉 종가.
+    Toss 미국 일봉 time은 그 세션 날짜의 뉴욕 자정이다. 못 구하면 None(캐시 안 함)."""
+    session = _us_session(ts)
+    hit = _us_prev_close_cache.get(code)
+    if hit and hit[0] == session:
+        return hit[1]
+    candles = await fetch_candles(code, interval="1d", count=5)
+    prev = [
+        c for c in candles or []
+        if datetime.fromtimestamp(c["time"], _ET).strftime("%Y-%m-%d") < session
+    ]
+    if not prev:
+        return None
+    pc = Decimal(str(prev[-1]["close"]))
+    _us_prev_close_cache[code] = (session, pc)
+    return pc
+
+
 async def fetch_prices(codes: list[str]) -> dict[str, dict]:
     """다수 종목 현재가. 반환 key=code, value={price, prev_close}."""
     if not _configured() or not codes:
@@ -276,13 +324,16 @@ async def fetch_prices(codes: list[str]) -> dict[str, dict]:
 
     async def _pc(code: str) -> tuple[str, Decimal | None]:
         async with sem:
-            return code, await _prev_close(code)
+            if _is_krx_code(code):
+                return code, await _prev_close(code)
+            return code, await _prev_close_us(code, last[code][2])
 
-    # 전일종가 = 기준가(basePrice). 응답에 없을 때만 일봉에서 구한다.
-    pcs = {c: b for c, (_p, b) in last.items() if b is not None}
+    # 전일종가 = 기준가(basePrice). 응답에 없을 때만 일봉에서 구한다
+    # (국내는 KRX 단독 종가, 미국은 직전 세션 일봉 종가).
+    pcs = {c: row[1] for c, row in last.items() if row[1] is not None}
     pcs.update(await asyncio.gather(*(_pc(c) for c in last if c not in pcs)))
     out: dict[str, dict] = {}
-    for code, (price, _b) in last.items():
+    for code, (price, _b, _ts) in last.items():
         prev = pcs.get(code)
         out[code] = {"price": price, "prev_close": prev if prev is not None else price}
     return out

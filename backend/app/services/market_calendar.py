@@ -24,6 +24,7 @@ HOURS = {
     "KRX":    (time(9, 0),  time(15, 30), KST),
     "NASDAQ": (time(9, 30), time(16, 0),  NY),
     "NYSE":   (time(9, 30), time(16, 0),  NY),
+    "AMEX":   (time(9, 30), time(16, 0),  NY),
 }
 
 # --- Toss 장 운영 세션 (정규장/애프터마켓/데이마켓/프리마켓) ----------
@@ -184,7 +185,7 @@ def is_trading_day(market: str, day: datetime) -> bool | None:
     ds = day.strftime("%Y-%m-%d")
     if market == "KRX":
         cal = _cached_calendar("KRX", day.year, ds, _load_krx_calendar)
-    elif market in ("NASDAQ", "NYSE"):
+    elif market in ("NASDAQ", "NYSE", "AMEX"):
         cal = _cached_calendar("US", day.year, ds, _load_us_calendar)
     else:
         return True

@@ -384,7 +384,7 @@ async def _fetch_history_uncached(
         rows = await _upbit_history(code, interval)
     elif market == "KRX":
         rows = await _krx_history(code, interval)
-    elif market in ("NASDAQ", "NYSE"):
+    elif market in ("NASDAQ", "NYSE", "AMEX"):
         rows = await _us_history(market, code, interval)
     else:
         rows = []

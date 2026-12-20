@@ -29,8 +29,9 @@ export function TradeAnnouncer() {
   const lastId = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!data || data.length === 0) return;
-    const maxId = Math.max(...data.map((t) => Number(t.id) || 0));
+    if (!data) return;
+    // 체결 내역이 비어 있어도 기준점(0)을 잡아야 첫 체결부터 안내된다
+    const maxId = data.length ? Math.max(...data.map((t) => Number(t.id) || 0)) : 0;
     if (lastId.current === null) {
       lastId.current = maxId; // 첫 로드는 기준점만 잡고 안내하지 않음
       return;

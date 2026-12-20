@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { api, fmtSmart } from "@/lib/api";
+import { api, fmtSmart, isUnauthorized } from "@/lib/api";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { useFxRate } from "@/lib/useIndicators";
 import { StockLogo } from "@/components/StockLogo";
 
 type Row = {
@@ -138,12 +139,8 @@ export function LiveDashboard() {
   const [sort, setSort] = useState<Sort>("toss_value");
   // 해외주식 원화/달러 표시 토글 (기본 원화, 페이지 간 공유)
   const [showKrw, setShowKrw] = useUsdToKrw();
-  const { data: fx } = useSWR<{ usdkrw: string }>(
-    market === "US" ? "/portfolio" : null,
-    fetcher,
-    { shouldRetryOnError: false }
-  );
-  const rate = fx?.usdkrw ? Number(fx.usdkrw) : null;
+  // 공개 지표 환율 — 비로그인이어도 원화 표시가 되도록 (포트폴리오 환율은 로그인해야 받는다)
+  const rate = useFxRate();
 
   // 코인 실시간 스트림 (SSE) — 코인 탭에서만 구독, code→{price,change_pct} 덮어쓰기
   const [live, setLive] = useState<
@@ -186,7 +183,7 @@ export function LiveDashboard() {
   const watchedSet = new Set((watched || []).map((w) => w.symbol_id));
 
   async function toggleWatch(
-    e: React.MouseEvent,
+    e: React.MouseEvent | React.KeyboardEvent,
     symbolId?: number | null
   ) {
     e.preventDefault();
@@ -197,7 +194,10 @@ export function LiveDashboard() {
         await api(`/watchlist/${symbolId}`, { method: "DELETE" });
       else await api(`/watchlist/${symbolId}`, { method: "POST" });
       mutateWatch();
-    } catch {}
+    } catch (err) {
+      // 비로그인이면 아무 반응이 없던 문제 → 로그인 화면으로
+      if (isUnauthorized(err)) router.push("/login");
+    }
   }
 
   if (error?.message?.includes("401")) {
@@ -236,7 +236,7 @@ export function LiveDashboard() {
           {MARKETS.map((m) => (
             <button
               key={m.key}
-              data-on={market === m.key}
+              data-on={market === m.key} aria-pressed={market === m.key}
               onClick={() => {
                 setMarket(m.key);
                 if (m.key === "UPBIT" && NON_UPBIT_SORTS.includes(sort)) setSort("value");
@@ -251,7 +251,7 @@ export function LiveDashboard() {
           {sortsForMarket.map((s) => (
             <button
               key={s.key}
-              data-on={sort === s.key}
+              data-on={sort === s.key} aria-pressed={sort === s.key}
               onClick={() => setSort(s.key)}
               className="!flex-none whitespace-nowrap"
             >
@@ -261,10 +261,10 @@ export function LiveDashboard() {
         </div>
         {market === "US" && (
           <div className="seg ml-auto w-[76px]">
-            <button data-on={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
+            <button data-on={!showKrw} aria-pressed={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
               $
             </button>
-            <button data-on={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
+            <button data-on={showKrw} aria-pressed={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
               원
             </button>
           </div>
@@ -310,8 +310,13 @@ export function LiveDashboard() {
             >
               <span
                 role="button"
+                tabIndex={0}
                 aria-label={watchedRow ? "관심 종목에서 빼기" : "관심 종목에 담기"}
+                aria-pressed={watchedRow}
                 onClick={(e) => toggleWatch(e, row.symbol_id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") toggleWatch(e, row.symbol_id);
+                }}
                 className={`flex cursor-pointer justify-center ${
                   watchedRow ? "text-up" : "text-ink-4/70 hover:text-ink-3"
                 }`}

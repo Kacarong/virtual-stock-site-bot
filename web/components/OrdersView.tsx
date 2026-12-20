@@ -2,10 +2,18 @@
 
 import { useState } from "react";
 import useSWR from "swr";
-import { api, fmtNum, isUnauthorized } from "@/lib/api";
+import { api, fmtPrice, fmtQty, isUnauthorized } from "@/lib/api";
 import { LoginRequired } from "@/components/LoginRequired";
 
 const fetcher = (u: string) => api(u);
+
+const TYPE_KO: Record<string, string> = { MARKET: "시장가", LIMIT: "지정가", SCHEDULED: "예약" };
+const STATUS_KO: Record<string, string> = {
+  PENDING: "대기",
+  FILLED: "체결",
+  CANCELLED: "취소",
+  REJECTED: "거절",
+};
 
 export function OrdersView() {
   const [tab, setTab] = useState<"pending" | "all" | "trades">("pending");
@@ -25,7 +33,7 @@ export function OrdersView() {
   }
 
   async function cancel(id: number) {
-    if (!confirm(`주문 #${id} 취소?`)) return;
+    if (!confirm("이 주문을 취소할까요?")) return;
     try {
       await api(`/orders/${id}`, { method: "DELETE" });
       mutate();
@@ -81,13 +89,13 @@ export function OrdersView() {
                     <td className={`px-4 py-2 ${t.side === "BUY" ? "text-up" : "text-down"}`}>
                       {t.side === "BUY" ? "구매" : "판매"}
                     </td>
-                    <td className="px-4 py-2 text-right">{fmtNum(t.price, 2)}</td>
-                    <td className="px-4 py-2 text-right">{fmtNum(t.qty, 8)}</td>
+                    <td className="px-4 py-2 text-right">{fmtPrice(t.price, t.market)}</td>
+                    <td className="px-4 py-2 text-right">{fmtQty(t.qty, t.market)}</td>
                     <td className="px-4 py-2 text-right text-ink-3">
-                      {fmtNum(t.fee, 2)}
+                      {fmtPrice(t.fee, t.market)}
                     </td>
                     <td className="px-4 py-2 text-right text-ink-3">
-                      {fmtNum(t.tax, 2)}
+                      {fmtPrice(t.tax, t.market)}
                     </td>
                   </tr>
                 ))}
@@ -123,12 +131,14 @@ export function OrdersView() {
                     <td className={`px-4 py-2 ${o.side === "BUY" ? "text-up" : "text-down"}`}>
                       {o.side === "BUY" ? "구매" : "판매"}
                     </td>
-                    <td className="px-4 py-2 text-ink-3">{o.order_type}</td>
-                    <td className="px-4 py-2 text-right">{fmtNum(o.qty, 8)}</td>
+                    <td className="px-4 py-2 text-ink-3">{TYPE_KO[o.order_type] ?? o.order_type}</td>
+                    <td className="px-4 py-2 text-right">{fmtQty(o.qty, o.market)}</td>
                     <td className="px-4 py-2 text-right">
-                      {o.limit_price ? fmtNum(o.limit_price, 2) : "-"}
+                      {o.limit_price ? fmtPrice(o.limit_price, o.market) : "-"}
                     </td>
-                    <td className="px-4 py-2">{o.status}</td>
+                    <td className="px-4 py-2" title={o.reject_reason || undefined}>
+                      {STATUS_KO[o.status] ?? o.status}
+                    </td>
                     <td className="px-4 py-2 text-right">
                       {o.status === "PENDING" && (
                         <button

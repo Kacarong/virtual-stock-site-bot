@@ -74,7 +74,7 @@ function GroupSection({ title, items }: { title: string; items: Holding[] }) {
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[15px] font-semibold">{h.name}</div>
                 <div className="truncate text-[12px] text-ink-3">
-                  {h.market} · {h.code} · {fmtQty(h.qty, h.market)}주 ·
+                  {h.market} · {h.code} · {fmtQty(h.qty, h.market)}{h.market === "UPBIT" ? "개" : "주"} ·
                   평균 {fmtPrice(h.avg_cost, h.market, h.currency)}
                 </div>
               </div>
@@ -194,7 +194,11 @@ export function HoldingsView() {
   }
 
   if (isLoading || !data) {
-    return <div className="p-8 text-sm text-ink-3">불러오는 중…</div>;
+    return (
+      <div className="p-8 text-sm text-ink-3">
+        {error && !isLoading ? "보유종목을 불러오지 못했어요. 잠시 후 다시 시도해 주세요." : "불러오는 중…"}
+      </div>
+    );
   }
 
   const s = data.summary;

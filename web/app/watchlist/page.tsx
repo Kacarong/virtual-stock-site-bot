@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import useSWR from "swr";
-import { api, fmtNum, pctClass } from "@/lib/api";
+import { api, fmtPrice, isUnauthorized, pctClass } from "@/lib/api";
+import { LoginRequired } from "@/components/LoginRequired";
 import { StockLogo } from "@/components/StockLogo";
 
 const fetcher = (u: string) => api(u);
@@ -47,7 +48,7 @@ function WatchRow({
       </Link>
       <div className="text-right">
         <div className="font-semibold">
-          {w.price ? fmtNum(w.price, 2) : "-"}
+          {w.price ? fmtPrice(w.price, w.market) : "-"}
         </div>
         {change !== null && (
           <div className={`text-xs ${pctClass(change.toString())}`}>
@@ -92,7 +93,7 @@ function WatchGroup({
 }
 
 export default function Watchlist() {
-  const { data, mutate } = useSWR<WatchItem[]>("/watchlist", fetcher, {
+  const { data, error, mutate } = useSWR<WatchItem[]>("/watchlist", fetcher, {
     refreshInterval: 2000,
     keepPreviousData: true,
   });
@@ -107,12 +108,20 @@ export default function Watchlist() {
     items: (data ?? []).filter((w) => g.markets.includes(w.market)),
   }));
 
+  if (isUnauthorized(error)) {
+    return <LoginRequired message="관심 종목을 보려면 로그인이 필요합니다." />;
+  }
+
   return (
     <div className="panel">
       <div className="border-b border-bg-3 px-6 py-4">
         <h2 className="font-semibold">관심 종목</h2>
       </div>
-      {!data?.length ? (
+      {!data ? (
+        <div className="p-8 text-center text-sm text-ink-3">
+          {error ? "관심 종목을 불러오지 못했어요." : "불러오는 중…"}
+        </div>
+      ) : !data.length ? (
         <div className="p-8 text-center text-sm text-ink-3">
           관심 종목이 없어요. 종목 화면이나 목록의 하트를 눌러 담아보세요.
         </div>

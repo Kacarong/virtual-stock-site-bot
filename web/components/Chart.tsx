@@ -131,7 +131,7 @@ export function Chart({
             s = Math.round(p).toLocaleString();
           } else {
             const abs = Math.abs(p);
-            const digits = abs >= 1000 ? 0 : abs >= 1 ? 2 : 4;
+            const digits = abs >= 1000 ? 0 : abs >= 1 ? 2 : smallDigits(abs);
             s = p.toLocaleString(undefined, {
               minimumFractionDigits: 0,
               maximumFractionDigits: digits,
@@ -157,6 +157,10 @@ export function Chart({
       .sort((a, b) => a.time - b.time)
       .filter((d, i, arr) => i === 0 || d.time !== arr[i - 1].time);
 
+    // 1 미만 가격(예: 0.0005원 코인)은 기본 단위(0.01)로는 축 눈금이 하나도 안 생겨 단위를 낮춘다
+    const maxClose = clean.reduce((m, d) => Math.max(m, Math.abs(d.close * priceScale)), 0);
+    const small = maxClose > 0 && maxClose < 1 ? smallDigits(maxClose) : null;
+
     // 메인 캔들 (한국식 상승=빨강, 하락=파랑)
     const candle = chart.addCandlestickSeries({
       upColor: pal.up,
@@ -164,6 +168,9 @@ export function Chart({
       wickUpColor: pal.up,
       wickDownColor: pal.down,
       borderVisible: false,
+      ...(small != null
+        ? { priceFormat: { type: "price" as const, precision: small, minMove: 10 ** -small } }
+        : {}),
     });
     // lightweight-charts는 시간축을 UTC로 렌더 → 로컬(KST 등) 표시를 위해
     // 각 시간에 로컬 오프셋(초)을 더해 "가짜 UTC = 로컬시간"으로 만든다.
@@ -238,7 +245,10 @@ export function Chart({
       // 캔들 시간이 로컬 오프셋만큼 shift돼 있으므로 버킷도 동일하게 맞춘다.
       const tz = -new Date().getTimezoneOffset() * 60;
       const nowShifted = Math.floor(Date.now() / 1000) + tz;
-      bucket = Math.floor(nowShifted / intervalSec) * intervalSec;
+      // 봉 경계는 데이터의 마지막 봉 시각을 기준으로 잡는다 — 미국 1시간봉은 hh:30에 시작해서
+      // 정시로 자르면 매시 00~30분에 시가=종가인 가짜 봉이 생겼다.
+      const lt = Number(last.time);
+      bucket = lt + Math.max(0, Math.floor((nowShifted - lt) / intervalSec)) * intervalSec;
     }
     // 마지막 봉과 너무 벌어지면(장 마감 등) 새 봉을 만들지 않는다 —
     // 현재시각에 유령 봉이 찍혀 차트가 어색해지는 것 방지. 다음 봉으로 넘어간
@@ -316,4 +326,9 @@ export function Chart({
   }, [tail, priceScale, intervalSec, isDark]);
 
   return <div ref={ref} className="h-[420px] w-full" />;
+}
+
+/** 1 미만 가격의 소수 자릿수 (0.0123 → 4, 0.000513 → 6). */
+function smallDigits(abs: number): number {
+  return abs >= 0.01 ? 4 : abs >= 0.0001 ? 6 : 8;
 }

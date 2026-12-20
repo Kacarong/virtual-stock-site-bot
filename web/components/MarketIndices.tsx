@@ -4,7 +4,7 @@ import { useIndicators } from "@/lib/useIndicators";
 
 /** 지수 미니 차트 (영역 채움 + 선). 상승=빨강, 하락=파랑. */
 function Spark({ data, up }: { data: number[]; up: boolean }) {
-  if (!data || data.length < 2) return <div className="h-[44px] w-[104px]" />;
+  if (!data || data.length < 2) return <div className="h-[44px] min-w-0 max-w-[104px] flex-1" />;
   const w = 104;
   const h = 44;
   const min = Math.min(...data);
@@ -16,7 +16,11 @@ function Spark({ data, up }: { data: number[]; up: boolean }) {
   const color = up ? "rgb(var(--up))" : "rgb(var(--down))";
   const id = up ? "spark-up" : "spark-down";
   return (
-    <svg width={w} height={h} className="shrink-0 overflow-visible">
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      className="h-[44px] min-w-0 max-w-[104px] flex-1 overflow-visible"
+    >
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity="0.22" />
@@ -24,7 +28,14 @@ function Spark({ data, up }: { data: number[]; up: boolean }) {
         </linearGradient>
       </defs>
       <polygon points={area} fill={`url(#${id})`} />
-      <polyline points={line} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" />
+      <polyline
+        points={line}
+        fill="none"
+        stroke={color}
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   );
 }
@@ -48,7 +59,7 @@ export function MarketIndices() {
         const c = it.change_pct > 0 ? "text-up" : it.change_pct < 0 ? "text-down" : "text-ink-3";
         return (
           <div key={it.key} className="flex items-center justify-between gap-2 rounded-[12px] px-3 py-2.5 hover:bg-bg-2">
-            <div className="min-w-0">
+            <div className="shrink-0 whitespace-nowrap">
               <div className="text-[13px] font-semibold text-ink-2">{it.label}</div>
               <div className="mt-0.5 text-[15px] font-bold text-ink-1">{fmt(it.price, it.key)}</div>
               <div className={`text-[12px] font-medium ${c}`}>

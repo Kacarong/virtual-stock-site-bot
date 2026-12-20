@@ -9,6 +9,7 @@ import { FxModal } from "@/components/FxModal";
 import { api, fmtPrice, fmtQty, pctClass, fmtKRW, fmtSmart, fmtNum, isUnauthorized } from "@/lib/api";
 import { LoginRequired } from "@/components/LoginRequired";
 import { useUsdToKrw } from "@/lib/useUsdToKrw";
+import { useFxRate } from "@/lib/useIndicators";
 import { addRecent } from "@/lib/recent";
 import { range52w } from "@/lib/range52w";
 import { StockLogo } from "@/components/StockLogo";
@@ -132,7 +133,9 @@ export default function SymbolPage({
     cash_usd: string;
     holdings: { symbol_id: number; code: string; market: string; qty: string }[];
   }>("/portfolio", fetcher, { refreshInterval: 10000 });
-  const rate = pf?.usdkrw ? Number(pf.usdkrw) : null;
+  // 비로그인이면 포트폴리오 환율이 없으니 공개 지표 환율로 원화 환산을 보여 준다.
+  const fxRate = useFxRate();
+  const rate = pf?.usdkrw ? Number(pf.usdkrw) : fxRate;
   const myHolding = pf?.holdings?.find(
     (h) => h.market === market && h.code === code
   );
@@ -171,6 +174,15 @@ export default function SymbolPage({
       setErr("다음 개장 시각을 확인하는 중입니다. 잠시 후 다시 시도하세요.");
       return;
     }
+    const qn = Number(qty);
+    if (!(qn > 0) || (!isUpbit && !Number.isInteger(qn))) {
+      setErr(isUpbit ? "수량을 입력해 주세요." : "수량을 1주 이상 정수로 입력해 주세요.");
+      return;
+    }
+    if (orderType === "LIMIT" && !(Number(limitPrice) > 0)) {
+      setErr("가격을 입력해 주세요.");
+      return;
+    }
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -194,7 +206,7 @@ export default function SymbolPage({
           ? "예약 완료"
           : "접수됨";
       const qStr = fmtQty(r.qty, market);
-      setMsg(`${r.name || code} ${sideKo} ${qStr}주 — ${stateKo}`);
+      setMsg(`${r.name || code} ${sideKo} ${qStr}${isUpbit ? "개" : "주"} — ${stateKo}`);
     } catch (e: any) {
       if (isUnauthorized(e)) setNeedLogin("주문하려면 로그인이 필요합니다.");
       else setErr(e.message);
@@ -314,13 +326,23 @@ export default function SymbolPage({
     let raw: number;
     if (side === "BUY") {
       if (!(refPrice > 0) || buyCash <= 0) return;
-      raw = (buyCash * pct) / 100 / (refPrice * (1 + feeRate));
+      // 시장가·예약은 누른 뒤 체결 전까지 가격이 오를 수 있어 0.5% 여유를 둔다 (잔액 부족 거절 방지)
+      const slip = orderType === "LIMIT" ? 1 : 1.005;
+      raw = (buyCash * pct) / 100 / (refPrice * (1 + feeRate) * slip);
     } else {
       if (holdingQty <= 0) return;
       raw = (holdingQty * pct) / 100;
     }
     if (!isFinite(raw) || raw <= 0) return;
-    setQty(isUpbit ? raw.toFixed(8).replace(/\.?0+$/, "") : String(Math.floor(raw)));
+    if (isUpbit) {
+      setQty(raw.toFixed(8).replace(/\.?0+$/, ""));
+      return;
+    }
+    // 주식은 1주 단위. 판매는 비율이 1주 미만이어도 1주로 (5주의 10% → 0주가 되던 문제)
+    const n = Math.floor(raw);
+    if (n >= 1) setQty(String(n));
+    else if (side === "SELL") setQty("1");
+    else setErr("주문 가능 금액으로는 1주를 살 수 없어요.");
   }
 
   function stepPrice(dir: 1 | -1) {
@@ -355,7 +377,7 @@ export default function SymbolPage({
   return (
     <div className="space-y-3 pb-2">
       {/* 종목 헤더 (토스증권식: 로고·이름·코드 / 현재가·전일 대비 / 시세 요약) */}
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-3 px-1 pt-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-1 pt-2 md:gap-x-8">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <StockLogo market={market} code={code} name={displayName} size={24} />
@@ -385,7 +407,7 @@ export default function SymbolPage({
         </div>
 
         {stats && (
-          <dl className="no-scrollbar order-last flex w-full min-w-0 gap-6 overflow-x-auto text-[12px] md:order-none md:w-auto md:flex-1">
+          <dl className="order-last flex w-full min-w-0 flex-wrap gap-x-6 gap-y-2 text-[12px] md:order-none md:w-auto md:flex-1">
             <div className="shrink-0">
               <dt className="text-ink-3">1일 범위</dt>
               <dd className="mt-0.5 font-semibold text-ink-1">
@@ -416,16 +438,18 @@ export default function SymbolPage({
           {isUS && rate && (
             <>
               <div className="seg w-[76px]">
-                <button data-on={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
+                <button data-on={!showKrw} aria-pressed={!showKrw} onClick={() => setShowKrw(false)} className="!px-0">
                   $
                 </button>
-                <button data-on={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
+                <button data-on={showKrw} aria-pressed={showKrw} onClick={() => setShowKrw(true)} className="!px-0">
                   원
                 </button>
               </div>
-              <button onClick={() => setFxOpen(true)} className="chip chip-on !px-3 !py-1.5">
-                환전
-              </button>
+              {pf && (
+                <button onClick={() => setFxOpen(true)} className="chip chip-on !px-3 !py-1.5">
+                  환전
+                </button>
+              )}
             </>
           )}
           <button
@@ -512,6 +536,7 @@ export default function SymbolPage({
               {(["BUY", "SELL"] as const).map((sd) => (
                 <button
                   key={sd}
+                  aria-pressed={side === sd}
                   onClick={() => setSide(sd)}
                   className={`rounded-[8px] py-2 text-[14px] font-semibold transition ${
                     side === sd
@@ -530,7 +555,7 @@ export default function SymbolPage({
               <span className="font-medium text-ink-2">주문 유형</span>
               <div className="seg">
                 {(isOpen ? (["LIMIT", "MARKET"] as const) : (["LIMIT", "SCHEDULED"] as const)).map((t) => (
-                  <button key={t} data-on={orderType === t} onClick={() => setOrderType(t)}>
+                  <button key={t} data-on={orderType === t} aria-pressed={orderType === t} onClick={() => setOrderType(t)}>
                     {t === "MARKET" ? "시장가" : t === "LIMIT" ? "지정가" : "예약"}
                   </button>
                 ))}
@@ -542,7 +567,7 @@ export default function SymbolPage({
                   <div className="relative min-w-0 flex-1">
                     <input
                       value={withCommas(limitPrice)}
-                      onChange={(e) => setLimitPrice(e.target.value.replace(/,/g, ""))}
+                      onChange={(e) => setLimitPrice(e.target.value.replace(/[^\d.]/g, ""))}
                       inputMode="decimal"
                       aria-label="가격"
                       className="field pr-9 text-right font-semibold"
@@ -564,8 +589,10 @@ export default function SymbolPage({
                 <div className="relative min-w-0 flex-1">
                   <input
                     value={withCommas(qty)}
-                    onChange={(e) => setQty(e.target.value.replace(/,/g, ""))}
-                    inputMode="decimal"
+                    onChange={(e) =>
+                      setQty(e.target.value.replace(isUpbit ? /[^\d.]/g : /\D/g, ""))
+                    }
+                    inputMode={isUpbit ? "decimal" : "numeric"}
                     aria-label="수량"
                     placeholder="수량 입력"
                     className="field pr-9 text-right font-semibold"
@@ -610,7 +637,7 @@ export default function SymbolPage({
                   {orderType === "LIMIT" ? "총 주문 금액" : "예상 주문 금액"}
                 </span>
                 <span className="text-[15px] font-bold text-ink-1">
-                  {orderTotal != null ? krwCell(orderTotal) : "0원"}
+                  {orderTotal == null ? "0원" : isUS && !rate ? fmtPrice(orderTotal, market) : krwCell(orderTotal)}
                 </span>
               </div>
               {isUS && rate && orderTotal != null && (

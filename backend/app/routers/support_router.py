@@ -14,7 +14,7 @@ from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from ..auth import admin_required, current_user
-from ..db import get_db, utc_iso
+from ..db import get_db, lock_for_update, utc_iso
 from ..models import CashLedger, SupportGrant, SupportGrantDismissal, User
 
 router = APIRouter(prefix="/support", tags=["support"])
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/support", tags=["support"])
 class GrantBody(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     message: str | None = Field(default=None, max_length=1000)
-    amount_krw: Decimal = Field(gt=0)
+    amount_krw: Decimal = Field(gt=0, le=Decimal("1000000000000"))  # 1조 원 상한
 
 
 @router.post("/grant")
@@ -35,6 +35,8 @@ def create_grant(
     """모든 유저에게 지원금 지급 + 알림 공지 생성 (관리자 전용)."""
     amount = Decimal(body.amount_krw)
 
+    # 잔고를 읽기 전에 쓰기 잠금 — 그 사이 체결기가 결제한 금액을 덮어쓰지 않도록
+    lock_for_update(db, admin.id)
     users = db.query(User).all()
     grant = SupportGrant(
         title=body.title.strip(),

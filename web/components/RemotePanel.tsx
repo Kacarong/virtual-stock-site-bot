@@ -51,10 +51,10 @@ function CurrencySeg() {
   const [showKrw, setShowKrw] = useUsdToKrw();
   return (
     <div className="seg w-[68px] !p-[2px]">
-      <button data-on={!showKrw} onClick={() => setShowKrw(false)} className="!px-0 !py-0.5 !text-[12px]">
+      <button data-on={!showKrw} aria-pressed={!showKrw} onClick={() => setShowKrw(false)} className="!px-0 !py-0.5 !text-[12px]">
         $
       </button>
-      <button data-on={showKrw} onClick={() => setShowKrw(true)} className="!px-0 !py-0.5 !text-[12px]">
+      <button data-on={showKrw} aria-pressed={showKrw} onClick={() => setShowKrw(true)} className="!px-0 !py-0.5 !text-[12px]">
         원
       </button>
     </div>

@@ -119,7 +119,7 @@ export function IndustryBoard() {
                   return (
                     <button
                       key={t.key}
-                      data-on={marketKey === t.key}
+                      data-on={marketKey === t.key} aria-pressed={marketKey === t.key}
                       onClick={() => enabled && setMarketKey(t.key)}
                       disabled={!enabled}
                       className="!flex-none disabled:opacity-40"

@@ -52,7 +52,7 @@ def calc_cost(*, market: str, side: str, price: Decimal, qty: Decimal) -> CostBr
         fee = gross * FEE_KR_STOCK
         if side == "SELL":
             tax = gross * TAX_KR_SELL
-    elif market in ("NASDAQ", "NYSE"):
+    elif market in ("NASDAQ", "NYSE", "AMEX"):
         fee = gross * FEE_US_STOCK
     elif market == "UPBIT":
         fee = gross * FEE_CRYPTO

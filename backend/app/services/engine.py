@@ -34,6 +34,7 @@ EXEC_QUOTE_TTL = 3.0
 # MONEY = Numeric(20, 8) → 정수부 12자리. 넘으면 quantize에서 InvalidOperation.
 MAX_QTY = Decimal("1000000000")            # 10억 주/개
 MAX_NOTIONAL = Decimal("100000000000")     # 주문 금액 1천억 (해당 통화)
+MIN_UNIT = Decimal("0.00000001")            # 수량·가격 최소 단위 (DB 소수 8자리)
 
 
 class OrderError(Exception):
@@ -41,7 +42,7 @@ class OrderError(Exception):
 
 
 def _currency(market: str) -> str:
-    if market in ("NASDAQ", "NYSE"):
+    if market in ("NASDAQ", "NYSE", "AMEX"):
         return "USD"
     return "KRW"
 
@@ -191,9 +192,10 @@ async def place_order(
         raise OrderError("side must be BUY or SELL")
     if order_type not in ("MARKET", "LIMIT", "SCHEDULED"):
         raise OrderError("invalid order_type")
-    if qty <= 0:
+    # DB는 소수 8자리까지만 저장한다 — 그보다 작은 값은 저장되면 0이 되므로 여기서 막는다
+    if qty < MIN_UNIT:
         raise OrderError("qty must be positive")
-    if order_type == "LIMIT" and (not limit_price or limit_price <= 0):
+    if order_type == "LIMIT" and (not limit_price or limit_price < MIN_UNIT):
         raise OrderError("limit_price required for LIMIT")
     if order_type == "SCHEDULED" and not scheduled_at:
         raise OrderError("scheduled_at required for SCHEDULED")
@@ -210,8 +212,11 @@ async def place_order(
         raise OrderError("order too large")
 
     sym = db.get(Symbol, symbol_id)
-    if not sym or not sym.is_active:
+    if not sym or not sym.is_active or sym.market not in ("KRX", "NASDAQ", "NYSE", "AMEX", "UPBIT"):
         raise OrderError("symbol not found")
+    # 주식은 1주 단위로만 (소수 수량은 보유 화면에서 0주로 보이고 팔 수도 없다)
+    if sym.market != "UPBIT" and qty != qty.to_integral_value():
+        raise OrderError("qty must be whole shares")
 
     # 네트워크 호출(시세·환율)은 잠그기 전에 끝낸다
     if order_type == "LIMIT":

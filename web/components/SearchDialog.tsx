@@ -27,6 +27,8 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
+  // hits가 어느 검색어의 결과인지 — 입력 직후(응답 전)엔 이전 검색어 결과로 이동하지 않도록
+  const [hitsQ, setHitsQ] = useState("");
   const [sel, setSel] = useState(0);
   const [recent, setRecent] = useState<RecentItem[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -47,10 +49,14 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
         const list = await api<Hit[]>(`/market/search?q=${encodeURIComponent(q)}`);
         if (alive) {
           setHits(list);
+          setHitsQ(q);
           setSel(0);
         }
       } catch {
-        if (alive) setHits([]);
+        if (alive) {
+          setHits([]);
+          setHitsQ(q);
+        }
       }
     }, 150);
     return () => {
@@ -59,8 +65,9 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
     };
   }, [q]);
 
+  const searching = !!q.trim() && hitsQ !== q;
   const items: { market: string; code: string; name: string; sub: string }[] = q.trim()
-    ? hits.map((h) => ({
+    ? (searching ? [] : hits).map((h) => ({
         market: h.market,
         code: h.code,
         name: h.name,
@@ -125,8 +132,10 @@ export function SearchDialog({ onClose }: { onClose: () => void }) {
               {recent.length ? "최근 본 종목" : "검색어를 입력해 주세요"}
             </p>
           )}
-          {q.trim() && hits.length === 0 && (
-            <p className="px-4 py-8 text-center text-sm text-ink-3">검색 결과가 없어요</p>
+          {q.trim() && items.length === 0 && (
+            <p className="px-4 py-8 text-center text-sm text-ink-3">
+              {searching ? "검색하는 중…" : "검색 결과가 없어요"}
+            </p>
           )}
           {items.map((it, i) => (
             <div

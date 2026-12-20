@@ -24,7 +24,7 @@ export default function Admin() {
   // 메시지(detail="admin only")에는 "403"이 없으므로 HTTP 상태로 판단해야 한다
   if (isUnauthorized(error)) return <LoginRequired message="관리자 페이지는 로그인이 필요합니다." />;
   if (error?.status === 403) {
-    return <div className="p-8 text-center text-sm text-red-600">관리자 권한이 필요합니다.</div>;
+    return <div className="p-8 text-center text-sm text-up">관리자 권한이 필요합니다.</div>;
   }
 
   async function grant() {
@@ -183,7 +183,7 @@ export default function Admin() {
                   </button>
                   <button
                     onClick={() => reset(u.id)}
-                    className="rounded border border-bg-3 px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                    className="rounded border border-bg-3 px-2 py-1 text-xs text-up hover:bg-up/10"
                   >
                     초기화
                   </button>

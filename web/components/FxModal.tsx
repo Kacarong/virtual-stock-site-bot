@@ -172,10 +172,10 @@ export function FxModal({ cashKrw, cashUsd, rate, onClose, onDone }: Props) {
         )}
 
         {err && (
-          <p className="mt-3 rounded bg-red-50 p-2 text-xs text-red-700">{err}</p>
+          <p className="mt-3 rounded-[10px] bg-up/10 p-2 text-xs font-medium text-up">{err}</p>
         )}
         {msg && (
-          <p className="mt-3 rounded bg-green-50 p-2 text-xs text-green-700">{msg}</p>
+          <p className="mt-3 rounded-[10px] bg-[#03b26c]/10 p-2 text-xs font-medium text-[#03b26c]">{msg}</p>
         )}
 
         <button

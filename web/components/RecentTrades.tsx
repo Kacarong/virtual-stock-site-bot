@@ -11,7 +11,7 @@ function fmtP(v: number, market: string): string {
   if (!isFinite(v)) return "-";
   if (market === "UPBIT") return fmtSmart(v); // 코인은 가격대별 소수점 (1원 미만 코인이 0으로 보이던 문제)
   if (market === "KRX") return Math.round(v).toLocaleString();
-  return v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return "$" + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 // 코인 수량은 크기별 소수점 (기본 3자리면 0.0001 BTC가 0으로 보인다)
