@@ -37,6 +37,8 @@ class User(Base):
     cash_usd: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
 
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 로그아웃하면 1 올려 그때까지 발급한 세션 토큰을 모두 무효로 만든다
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

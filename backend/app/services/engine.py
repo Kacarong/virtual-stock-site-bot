@@ -214,8 +214,10 @@ async def place_order(
     sym = db.get(Symbol, symbol_id)
     if not sym or not sym.is_active or sym.market not in ("KRX", "NASDAQ", "NYSE", "AMEX", "UPBIT"):
         raise OrderError("symbol not found")
-    # 주식은 1주 단위로만 (소수 수량은 보유 화면에서 0주로 보이고 팔 수도 없다)
-    if sym.market != "UPBIT" and qty != qty.to_integral_value():
+    # 주식은 1주 단위로만 (소수 수량은 보유 화면에서 0주로 보이고 팔 수도 없다).
+    # 예외: 예전 규칙으로 생긴 소수 보유분은 남은 수량 전부를 한 번에 팔 수 있다 (아래 매도 검증).
+    fractional = sym.market != "UPBIT" and qty != qty.to_integral_value()
+    if fractional and side == "BUY":
         raise OrderError("qty must be whole shares")
 
     # 네트워크 호출(시세·환율)은 잠그기 전에 끝낸다
@@ -246,9 +248,13 @@ async def place_order(
                     Order.side == "SELL", Order.status == "PENDING")
             .scalar()
         )
-        if not h or h.qty - Decimal(str(pending_sell)) < qty:
+        available = (h.qty if h else Decimal("0")) - Decimal(str(pending_sell))
+        if not h or available < qty:
             db.rollback()
             raise OrderError("insufficient holding")
+        if fractional and qty != available:
+            db.rollback()
+            raise OrderError("qty must be whole shares")
     else:  # BUY — 주문 시점에 잔액(미체결 예약분 포함) 검증: 보유 금액 이상 주문 방지
         try:
             _check_buying_power(db, user=user, sym=sym, qty=qty, price=est_price, rate=rate)

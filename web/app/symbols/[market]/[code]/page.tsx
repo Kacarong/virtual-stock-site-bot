@@ -175,7 +175,9 @@ export default function SymbolPage({
       return;
     }
     const qn = Number(qty);
-    if (!(qn > 0) || (!isUpbit && !Number.isInteger(qn))) {
+    // 주식 소수 수량은 받지 않는다 (예외: 예전에 생긴 소수 보유분을 남김없이 전부 파는 경우)
+    const leftoverSell = side === "SELL" && qn === holdingQty;
+    if (!(qn > 0) || (!isUpbit && !Number.isInteger(qn) && !leftoverSell)) {
       setErr(isUpbit ? "수량을 입력해 주세요." : "수량을 1주 이상 정수로 입력해 주세요.");
       return;
     }
@@ -338,10 +340,15 @@ export default function SymbolPage({
       setQty(raw.toFixed(8).replace(/\.?0+$/, ""));
       return;
     }
-    // 주식은 1주 단위. 판매는 비율이 1주 미만이어도 1주로 (5주의 10% → 0주가 되던 문제)
+    // 주식은 1주 단위. 판매는 비율이 1주 미만이어도 1주로 (5주의 10% → 0주가 되던 문제),
+    // 판매 최대는 소수 보유분까지 전부.
+    if (side === "SELL" && pct === 100) {
+      setQty(String(holdingQty));
+      return;
+    }
     const n = Math.floor(raw);
     if (n >= 1) setQty(String(n));
-    else if (side === "SELL") setQty("1");
+    else if (side === "SELL") setQty(String(Math.min(1, holdingQty)));
     else setErr("주문 가능 금액으로는 1주를 살 수 없어요.");
   }
 
@@ -590,7 +597,7 @@ export default function SymbolPage({
                   <input
                     value={withCommas(qty)}
                     onChange={(e) =>
-                      setQty(e.target.value.replace(isUpbit ? /[^\d.]/g : /\D/g, ""))
+                      setQty(e.target.value.replace(/[^\d.]/g, ""))
                     }
                     inputMode={isUpbit ? "decimal" : "numeric"}
                     aria-label="수량"

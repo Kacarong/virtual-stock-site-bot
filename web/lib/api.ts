@@ -141,7 +141,8 @@ export function fmtQty(qty: string | number | null | undefined, market?: string)
     const s = n.toFixed(8);
     return s.replace(/\.?0+$/, "") || "0";
   }
-  return Math.floor(n).toLocaleString();
+  // 주식은 정수. 예전 규칙으로 생긴 소수 보유분은 내림하지 않고 그대로 (0.5주가 "0주"로 보이던 문제)
+  return n.toLocaleString(undefined, { maximumFractionDigits: 8 });
 }
 
 export function pctClass(pct: string | number): string {

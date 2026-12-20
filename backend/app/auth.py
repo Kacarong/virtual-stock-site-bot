@@ -23,16 +23,36 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(settings.SECRET_KEY, salt="pt-session-v1")
 
 
-def make_session_token(user_id: int) -> str:
-    return _serializer().dumps({"uid": user_id})
+# 관리자 ID/PW 로그인 계정의 가상 discord_id (Discord 19자리 숫자와 충돌 안 함)
+ADMIN_DISCORD_ID = "admin:local"
 
 
-def read_session_token(token: str) -> int | None:
+def make_session_token(user_id: int, version: int = 0) -> str:
+    return _serializer().dumps({"uid": user_id, "v": version})
+
+
+def read_session_token(token: str) -> tuple[int, int] | None:
+    """(user_id, 세션 버전). 버전이 없는 예전 토큰은 0."""
     try:
         data = _serializer().loads(token, max_age=SESSION_MAX_AGE)
-        return int(data["uid"])
-    except (BadSignature, KeyError, ValueError):
+        return int(data["uid"]), int(data.get("v", 0))
+    except (BadSignature, KeyError, ValueError, TypeError):
         return None
+
+
+def admin_login_enabled() -> bool:
+    pw = settings.ADMIN_PASSWORD
+    return len(pw) >= 12 and not pw.startswith("change-me")
+
+
+def is_admin_now(user: User) -> bool:
+    """지금 설정 기준 관리자인지. DB의 is_admin은 로그인 때만 갱신돼서, 설정에서 빼도
+    기존 세션이 최대 14일 관리자 API를 쓸 수 있었다 → 요청마다 다시 판단한다."""
+    if user.discord_id in settings.admin_discord_ids:
+        return True
+    if user.discord_id == ADMIN_DISCORD_ID:
+        return admin_login_enabled()
+    return bool(settings.DEV_LOGIN and user.is_admin)  # DEV 로그인 사용자 (개발용)
 
 
 def get_or_create_user(
@@ -90,16 +110,20 @@ def current_user(
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="not authenticated")
-    uid = read_session_token(token)
-    if uid is None:
+    parsed = read_session_token(token)
+    if parsed is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid session")
+    uid, version = parsed
     user = db.get(User, uid)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user gone")
+    if version != (user.session_version or 0):
+        # 로그아웃으로 폐기된 세션
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="session expired")
     return user
 
 
 def admin_required(user: User = Depends(current_user)) -> User:
-    if not user.is_admin:
+    if not is_admin_now(user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="admin only")
     return user

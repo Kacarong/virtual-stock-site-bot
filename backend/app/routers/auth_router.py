@@ -13,18 +13,19 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..auth import (
+    ADMIN_DISCORD_ID,
     SESSION_COOKIE,
     SESSION_MAX_AGE,
+    admin_login_enabled,
     current_user,
     get_or_create_user,
+    is_admin_now,
     make_session_token,
 )
 from ..config import settings
 from ..db import get_db
 from ..models import User
 
-# 관리자 계정용 가상 discord_id (Discord 19자리 숫자와 충돌 안 함)
-ADMIN_DISCORD_ID = "admin:local"
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -34,8 +35,8 @@ DISCORD_TOKEN = f"{DISCORD_API}/oauth2/token"
 DISCORD_ME = f"{DISCORD_API}/users/@me"
 
 
-def _set_session(resp: Response, user_id: int) -> None:
-    token = make_session_token(user_id)
+def _set_session(resp: Response, user: User) -> None:
+    token = make_session_token(user.id, user.session_version or 0)
     resp.set_cookie(
         SESSION_COOKIE,
         token,
@@ -55,12 +56,20 @@ def me(user: User = Depends(current_user)) -> dict:
         "avatar_url": user.avatar_url,
         "cash_krw": str(user.cash_krw),
         "cash_usd": str(user.cash_usd),
-        "is_admin": user.is_admin,
+        "is_admin": is_admin_now(user),
     }
 
 
 @router.post("/logout")
-def logout(resp: Response) -> dict:
+def logout(resp: Response, request: Request, db: Session = Depends(get_db)) -> dict:
+    """쿠키 삭제 + 서버에서 세션 폐기 (세션 버전을 올려 이 계정의 기존 토큰을 모두 무효로)."""
+    try:
+        user = current_user(request, db)
+    except HTTPException:
+        user = None
+    if user is not None:
+        user.session_version = (user.session_version or 0) + 1
+        db.commit()
     resp.delete_cookie(SESSION_COOKIE)
     return {"ok": True}
 
@@ -100,8 +109,7 @@ def admin_login(
 
     config의 ADMIN_USERNAME/ADMIN_PASSWORD와 일치 시 세션 발급.
     """
-    pw = settings.ADMIN_PASSWORD
-    if len(pw) < 12 or pw.startswith("change-me"):  # 비었거나 약하거나 예제 값이면 비활성
+    if not admin_login_enabled():  # 비었거나 약하거나 예제 값이면 비활성
         raise HTTPException(status_code=404, detail="admin login disabled")
 
     ip = _client_ip(request)
@@ -131,7 +139,7 @@ def admin_login(
     if not user.is_admin:
         user.is_admin = True
         db.commit()
-    _set_session(response, user.id)
+    _set_session(response, user)
     return {
         "ok": True,
         "user_id": user.id,
@@ -156,7 +164,7 @@ def dev_login(
     if not user.is_admin:
         user.is_admin = True
         db.commit()
-    _set_session(response, user.id)
+    _set_session(response, user)
     return {
         "ok": True,
         "user_id": user.id,
@@ -235,5 +243,5 @@ async def discord_callback(
     # 세션 쿠키 세팅 후 웹으로 리다이렉트
     redirect = RedirectResponse("/")
     redirect.delete_cookie("pt_oauth_state")
-    _set_session(redirect, user.id)
+    _set_session(redirect, user)
     return redirect
