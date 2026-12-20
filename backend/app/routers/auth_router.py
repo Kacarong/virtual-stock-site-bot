@@ -10,6 +10,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from ..auth import (
@@ -68,7 +69,13 @@ def logout(resp: Response, request: Request, db: Session = Depends(get_db)) -> d
     except HTTPException:
         user = None
     if user is not None:
-        user.session_version = (user.session_version or 0) + 1
+        # DB에서 한 번에 올린다 — 읽고 더해 저장하면 동시 로그아웃 때 버전이 거꾸로 돌아가
+        # 이미 폐기한 토큰이 다시 살아날 수 있다.
+        db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(session_version=func.coalesce(User.session_version, 0) + 1)
+        )
         db.commit()
     resp.delete_cookie(SESSION_COOKIE)
     return {"ok": True}

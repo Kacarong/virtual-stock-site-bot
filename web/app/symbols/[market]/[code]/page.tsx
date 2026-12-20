@@ -140,6 +140,20 @@ export default function SymbolPage({
     (h) => h.market === market && h.code === code
   );
   const holdingQty = myHolding ? Number(myHolding.qty) : 0;
+  // 판매 가능 수량 = 보유 − 이 종목 매도 대기 (서버 매도 검증과 같은 기준). 대기 주문을 못 받으면 null → 서버 검증에 맡긴다.
+  const { data: pendingOrders, mutate: mutatePending } = useSWR<{ side: string; market: string; code: string; qty: string }[]>(
+    pf ? "/orders?status=PENDING" : null,
+    fetcher,
+    { refreshInterval: 10000 }
+  );
+  const pendingSell = pendingOrders
+    ? pendingOrders
+        .filter((o) => o.side === "SELL" && o.market === market && o.code === code)
+        .reduce((sum, o) => sum + Number(o.qty), 0)
+    : null;
+  const sellableQty =
+    pendingSell == null ? null : Math.max(0, Number((holdingQty - pendingSell).toFixed(8)));
+  const sellBase = sellableQty ?? holdingQty;
 
   useEffect(() => {
     if (q?.price && !limitPrice) {
@@ -176,7 +190,7 @@ export default function SymbolPage({
     }
     const qn = Number(qty);
     // 주식 소수 수량은 받지 않는다 (예외: 예전에 생긴 소수 보유분을 남김없이 전부 파는 경우)
-    const leftoverSell = side === "SELL" && qn === holdingQty;
+    const leftoverSell = side === "SELL" && (sellableQty == null || qn === sellableQty);
     if (!(qn > 0) || (!isUpbit && !Number.isInteger(qn) && !leftoverSell)) {
       setErr(isUpbit ? "수량을 입력해 주세요." : "수량을 1주 이상 정수로 입력해 주세요.");
       return;
@@ -209,6 +223,7 @@ export default function SymbolPage({
           : "접수됨";
       const qStr = fmtQty(r.qty, market);
       setMsg(`${r.name || code} ${sideKo} ${qStr}${isUpbit ? "개" : "주"} — ${stateKo}`);
+      mutatePending(); // 판매 가능 수량(보유 − 매도 대기)을 바로 갱신
     } catch (e: any) {
       if (isUnauthorized(e)) setNeedLogin("주문하려면 로그인이 필요합니다.");
       else setErr(e.message);
@@ -332,8 +347,8 @@ export default function SymbolPage({
       const slip = orderType === "LIMIT" ? 1 : 1.005;
       raw = (buyCash * pct) / 100 / (refPrice * (1 + feeRate) * slip);
     } else {
-      if (holdingQty <= 0) return;
-      raw = (holdingQty * pct) / 100;
+      if (sellBase <= 0) return;
+      raw = (sellBase * pct) / 100;
     }
     if (!isFinite(raw) || raw <= 0) return;
     if (isUpbit) {
@@ -343,12 +358,12 @@ export default function SymbolPage({
     // 주식은 1주 단위. 판매는 비율이 1주 미만이어도 1주로 (5주의 10% → 0주가 되던 문제),
     // 판매 최대는 소수 보유분까지 전부.
     if (side === "SELL" && pct === 100) {
-      setQty(String(holdingQty));
+      setQty(String(sellBase));
       return;
     }
     const n = Math.floor(raw);
     if (n >= 1) setQty(String(n));
-    else if (side === "SELL") setQty(String(Math.min(1, holdingQty)));
+    else if (side === "SELL") setQty(String(Math.min(1, sellBase)));
     else setErr("주문 가능 금액으로는 1주를 살 수 없어요.");
   }
 
@@ -618,7 +633,7 @@ export default function SymbolPage({
                     key={p}
                     onClick={() => applyPct(p)}
                     className="chip chip-on !py-1.5 disabled:opacity-40"
-                    disabled={side === "BUY" ? !(refPrice > 0 && buyCash > 0) : holdingQty <= 0}
+                    disabled={side === "BUY" ? !(refPrice > 0 && buyCash > 0) : sellBase <= 0}
                   >
                     {p === 100 ? "최대" : `${p}%`}
                   </button>
@@ -636,7 +651,7 @@ export default function SymbolPage({
                     ? isUS
                       ? `$${fmtNum(cashUsd)} · ${fmtKRW(cashKrw)}`
                       : krwCell(cashKrw)
-                    : `${fmtQty(holdingQty, market)}${isUpbit ? "개" : "주"}`}
+                    : `${fmtQty(sellBase, market)}${isUpbit ? "개" : "주"}`}
                 </span>
               </div>
               <div className="flex justify-between">
