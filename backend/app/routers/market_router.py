@@ -511,20 +511,32 @@ async def status() -> dict:
 
 _ind_cache: tuple[float, list[dict]] | None = None
 _IND_FRESH = 30.0
+_ind_inflight = False
 
 
 @router.get("/indicators")
 async def indicators() -> list[dict]:
     """하단·홈 지표바용: 나스닥·S&P 500·달러 환율(yfinance) + 코스피·코스닥(Toss).
     실패 항목은 생략. 30초 캐시 (모든 화면이 15초마다 부르므로 외부 호출을 줄인다)."""
+    global _ind_inflight
+    c = _ind_cache
+    if c and time.time() - c[0] < _IND_FRESH:
+        return c[1]
+    if c:  # 오래됨 → 지금 값을 바로 주고 뒤에서 갱신 (외부 호출 1~2초를 화면이 기다리지 않게)
+        if not _ind_inflight:
+            _ind_inflight = True
+            asyncio.create_task(_ind_refresh())
+        return c[1]
+    return await _ind_refresh()
+
+
+async def _ind_refresh() -> list[dict]:
     import asyncio as _asyncio
 
     from ..services.history import _yf_history
     from ..services.sources import yfinance_src as _yf
 
-    global _ind_cache
-    if _ind_cache and time.time() - _ind_cache[0] < _IND_FRESH:
-        return _ind_cache[1]
+    global _ind_cache, _ind_inflight
 
     async def _yf_index(ticker: str, key: str, label: str, currency: str) -> dict | None:
         try:
@@ -579,7 +591,8 @@ async def indicators() -> list[dict]:
     out = [r for r in results if r]
     if out:
         _ind_cache = (time.time(), out)
-    return out
+    _ind_inflight = False
+    return out or (_ind_cache[1] if _ind_cache else [])
 
 
 # 호가/체결 stale-while-revalidate 캐시 — 첫 로딩만 외부 호출, 이후 폴링·재진입은 즉시.

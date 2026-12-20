@@ -5,6 +5,7 @@ import { Nav } from "@/components/Nav";
 import { RemotePanel } from "@/components/RemotePanel";
 import { SupportNotifications } from "@/components/SupportNotifications";
 import { SwrProvider } from "@/components/SwrProvider";
+import { SymbolPrefetch } from "@/components/SymbolPrefetch";
 import { TradeAnnouncer } from "@/components/TradeAnnouncer";
 
 export const metadata: Metadata = {
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen bg-bg-2 font-sans text-ink-1">
         <SwrProvider>
+          <SymbolPrefetch />
           <TradeAnnouncer />
           <SupportNotifications />
           <div className="flex w-full">

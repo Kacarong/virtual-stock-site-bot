@@ -29,11 +29,32 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", reset, { capture: true });
 }
 
+// 미리 받아 둔 GET 응답 (종목 링크에 마우스를 올리거나 손가락을 댔을 때 warmGet으로 시작).
+// 시작한 지 WARM_MS 안에 같은 경로를 부르면 새로 요청하지 않고 그 응답을 한 번 쓴다.
+const warm = new Map<string, { at: number; p: Promise<any> }>();
+const WARM_MS = 5000;
+
+/** 곧 부를 GET 경로를 미리 요청해 둔다 (실패해도 조용히 무시, 실제 호출 때 다시 시도). */
+export function warmGet(path: string): void {
+  const w = warm.get(path);
+  if (w && Date.now() - w.at < WARM_MS) return;
+  const p = api(path);
+  p.catch(() => {});
+  warm.set(path, { at: Date.now(), p });
+}
+
 export async function api<T = any>(
   path: string,
   init?: RequestInit
 ): Promise<T> {
   const isGet = !init?.method || init.method.toUpperCase() === "GET";
+  if (!init) {
+    const w = warm.get(path);
+    if (w) {
+      warm.delete(path);
+      if (Date.now() - w.at < WARM_MS) return w.p;
+    }
+  }
   if (isGet && unauthorizedPaths.has(path)) {
     throw new ApiError(401, "not authenticated");
   }
