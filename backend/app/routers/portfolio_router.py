@@ -229,6 +229,15 @@ async def portfolio(
         .all()
     )
 
+    # 종목별 매도 대기 수량 합계 (전체 대기 주문 기준) — 판매 가능 수량 = 보유 − 매도 대기.
+    # 주문 엔진의 매도 검증과 같은 기준이라 화면이 이 값을 그대로 쓴다.
+    pending_sell = dict(
+        db.query(Order.symbol_id, sa_func.coalesce(sa_func.sum(Order.qty), 0))
+        .filter(Order.user_id == user.id, Order.side == "SELL", Order.status == "PENDING")
+        .group_by(Order.symbol_id)
+        .all()
+    )
+
     items = []
     total_value_krw = Decimal("0")
     total_cost_krw = Decimal("0")
@@ -270,6 +279,7 @@ async def portfolio(
                 "market": s.market,
                 "currency": s.currency,
                 "qty": str(h.qty),
+                "sellable_qty": str(max(Decimal("0"), h.qty - Decimal(str(pending_sell.get(s.id, 0))))),
                 "avg_cost": str(h.avg_cost),
                 "price": str(cur_price),
                 "value": str(value_native),

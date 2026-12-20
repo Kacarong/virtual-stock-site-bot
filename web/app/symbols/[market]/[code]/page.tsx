@@ -131,7 +131,7 @@ export default function SymbolPage({
     usdkrw: string;
     cash_krw: string;
     cash_usd: string;
-    holdings: { symbol_id: number; code: string; market: string; qty: string }[];
+    holdings: { symbol_id: number; code: string; market: string; qty: string; sellable_qty?: string }[];
   }>("/portfolio", fetcher, { refreshInterval: 10000 });
   // 비로그인이면 포트폴리오 환율이 없으니 공개 지표 환율로 원화 환산을 보여 준다.
   const fxRate = useFxRate();
@@ -140,19 +140,9 @@ export default function SymbolPage({
     (h) => h.market === market && h.code === code
   );
   const holdingQty = myHolding ? Number(myHolding.qty) : 0;
-  // 판매 가능 수량 = 보유 − 이 종목 매도 대기 (서버 매도 검증과 같은 기준). 대기 주문을 못 받으면 null → 서버 검증에 맡긴다.
-  const { data: pendingOrders, mutate: mutatePending } = useSWR<{ side: string; market: string; code: string; qty: string }[]>(
-    pf ? "/orders?status=PENDING" : null,
-    fetcher,
-    { refreshInterval: 10000 }
-  );
-  const pendingSell = pendingOrders
-    ? pendingOrders
-        .filter((o) => o.side === "SELL" && o.market === market && o.code === code)
-        .reduce((sum, o) => sum + Number(o.qty), 0)
-    : null;
-  const sellableQty =
-    pendingSell == null ? null : Math.max(0, Number((holdingQty - pendingSell).toFixed(8)));
+  // 판매 가능 수량 = 보유 − 매도 대기 전체. 서버(/portfolio)가 주문 엔진과 같은 기준으로 합산해 준다.
+  // 값이 없으면(보유 없음 또는 예전 응답) null → 화면은 막지 않고 서버 검증에 맡긴다.
+  const sellableQty = myHolding?.sellable_qty != null ? Number(myHolding.sellable_qty) : null;
   const sellBase = sellableQty ?? holdingQty;
 
   useEffect(() => {
@@ -223,7 +213,7 @@ export default function SymbolPage({
           : "접수됨";
       const qStr = fmtQty(r.qty, market);
       setMsg(`${r.name || code} ${sideKo} ${qStr}${isUpbit ? "개" : "주"} — ${stateKo}`);
-      mutatePending(); // 판매 가능 수량(보유 − 매도 대기)을 바로 갱신
+      mutatePf(); // 판매 가능 수량(보유 − 매도 대기)을 바로 갱신
     } catch (e: any) {
       if (isUnauthorized(e)) setNeedLogin("주문하려면 로그인이 필요합니다.");
       else setErr(e.message);
