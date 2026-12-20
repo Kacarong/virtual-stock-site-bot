@@ -39,7 +39,10 @@ export function warmGet(path: string): void {
   const w = warm.get(path);
   if (w && Date.now() - w.at < WARM_MS) return;
   const p = api(path);
-  p.catch(() => {});
+  // 실패한 미리 받기는 바로 버려서, 그 뒤 클릭은 새로 요청한다
+  p.catch(() => {
+    if (warm.get(path)?.p === p) warm.delete(path);
+  });
   warm.set(path, { at: Date.now(), p });
 }
 
@@ -52,7 +55,8 @@ export async function api<T = any>(
     const w = warm.get(path);
     if (w) {
       warm.delete(path);
-      if (Date.now() - w.at < WARM_MS) return w.p;
+      // 받는 중에 실패하면 기다린 쪽에 오류를 넘기지 않고 실제 요청으로 다시 받는다
+      if (Date.now() - w.at < WARM_MS) return w.p.catch(() => api<T>(path));
     }
   }
   if (isGet && unauthorizedPaths.has(path)) {
