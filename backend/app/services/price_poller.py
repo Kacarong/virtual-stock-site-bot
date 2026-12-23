@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 
 from loguru import logger
 from sqlalchemy import select, union
@@ -16,6 +15,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..models import Holding, Order, Price, Symbol, Watchlist
 from .market_calendar import is_market_open
+from .price_ts import price_ts
 from .quotes import fetch_many
 
 # 시장별 폴링 간격 (초) — Rate limit 고려
@@ -63,23 +63,25 @@ def _upsert_prices(db: Session, market: str, quotes: dict[str, dict]) -> None:
         .all()
     )
     id_by_code = {c: i for i, c in rows}
-    now = datetime.utcnow()
     for code, q in quotes.items():
         sid = id_by_code.get(code)
         if not sid:
             continue
         existing = db.get(Price, sid)
+        ts = price_ts(existing, bool(q.get("delayed")))
+        if ts is None:
+            continue
         if existing:
             existing.price = q["price"]
             existing.prev_close = q.get("prev_close")
-            existing.ts = now
+            existing.ts = ts
         else:
             db.add(
                 Price(
                     symbol_id=sid,
                     price=q["price"],
                     prev_close=q.get("prev_close"),
-                    ts=now,
+                    ts=ts,
                 )
             )
     db.commit()

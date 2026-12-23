@@ -64,6 +64,7 @@ async def fetch_quote(ticker: str) -> dict | None:
             return {
                 "price": Decimal(str(last)),
                 "prev_close": Decimal(str(prev)) if prev is not None else None,
+                "delayed": True,
             }
         except Exception as e:
             logger.debug("yfinance fetch failed for {}: {}", ticker, e)
@@ -136,6 +137,7 @@ async def fetch_quotes(tickers: list[str]) -> dict[str, dict]:
                         out[sym] = {
                             "price": Decimal(str(last)),
                             "prev_close": Decimal(str(prev)) if prev is not None else None,
+                            "delayed": True,
                         }
                     except Exception as e:
                         logger.debug("yf bulk {} parse skip: {}", sym, e)
@@ -156,6 +158,7 @@ async def fetch_quotes(tickers: list[str]) -> dict[str, dict]:
                     out[sym] = {
                         "price": Decimal(str(last)),
                         "prev_close": Decimal(str(prev)) if prev is not None else None,
+                        "delayed": True,
                     }
                 except Exception as e:
                     logger.debug("yf {} individual skip: {}", sym, e)

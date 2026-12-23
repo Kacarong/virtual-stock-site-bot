@@ -11,7 +11,6 @@ import asyncio
 import json
 import math
 import time
-from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -22,6 +21,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..models import Price, Symbol
 from .krx_marketcap_fallback import KRX_MARKET_CAP_FALLBACK
+from .price_ts import price_ts
 from .sources import kis as _kis
 from .sources import stooq as _stooq
 from .sources import toss as _toss
@@ -245,7 +245,6 @@ def _persist_prices(market: str, rows: list[dict]) -> None:
             else:
                 q = q.filter(Symbol.market.in_(["NASDAQ", "NYSE", "AMEX"]))
             id_by_code = {s.code: s.id for s in q.all()}
-            now = datetime.utcnow()
             for r in rows:
                 sid = id_by_code.get(r["code"])
                 if not sid:
@@ -263,17 +262,20 @@ def _persist_prices(market: str, rows: list[dict]) -> None:
                 except Exception:
                     prev = None
                 existing = db.get(Price, sid)
+                ts = price_ts(existing, bool(r.get("delayed")))
+                if ts is None:
+                    continue
                 if existing:
                     existing.price = Decimal(str(price_v))
                     if prev is not None:
                         existing.prev_close = prev
-                    existing.ts = now
+                    existing.ts = ts
                 else:
                     db.add(Price(
                         symbol_id=sid,
                         price=Decimal(str(price_v)),
                         prev_close=prev,
-                        ts=now,
+                        ts=ts,
                     ))
             db.commit()
         finally:
@@ -986,7 +988,7 @@ async def _fetch_us_rows(codes: list[str]) -> list[dict]:
 
     by_code: dict[str, dict] = {}
 
-    def _add(code: str, price: float, prev: float, volume: float, value: float | None = None, market_cap: float | None = None):
+    def _add(code: str, price: float, prev: float, volume: float, value: float | None = None, market_cap: float | None = None, delayed: bool = False):
         # yfinance는 당일 일봉 종가를 NaN으로 줄 때가 있다 → 가격 없는 행으로 보고 버린다
         if not price > 0:
             return
@@ -1000,6 +1002,7 @@ async def _fetch_us_rows(codes: list[str]) -> list[dict]:
             "volume": volume,
             "value": (value if value is not None else price * volume) * usdkrw,
             "market_cap": market_cap,
+            "delayed": delayed,  # 종가·지연 시세 (DB 현재가로 저장할 때 구분)
         }
 
     # 0순위: KIS 해외주식 (real 키 + 해외 권한 필요)
@@ -1033,7 +1036,7 @@ async def _fetch_us_rows(codes: list[str]) -> list[dict]:
             price = float(q["price"])
             prev = float(q.get("prev_close") or price) or price
             volume = float(q.get("volume") or 0)
-            _add(code, price, prev, volume)
+            _add(code, price, prev, volume, delayed=True)
 
     # 2순위: yfinance — 여전히 누락된 코드만 채움
     missing = [c for c in codes if c not in by_code]
@@ -1084,7 +1087,7 @@ async def _fetch_us_rows(codes: list[str]) -> list[dict]:
             logger.warning("yfinance fallback timeout")
             yf_rows = []
         for r in yf_rows:
-            _add(r["code"], r["price"], r["prev_close"], r["volume"])
+            _add(r["code"], r["price"], r["prev_close"], r["volume"], delayed=True)
 
     return list(by_code.values())
 
@@ -1126,21 +1129,30 @@ async def _toss_us_market_cap_rows() -> list[dict]:
 
 
 # Toss에 시세나 주식 수가 없는 종목은 다른 소스로 채운다. 그 소스들은 수십 초 걸릴 수 있어
-# 목록 갱신을 막지 않게 뒤에서 10분마다 조회하고, 결과는 다음 갱신부터 합친다.
+# 목록 갱신을 막지 않게 뒤에서 종목별로 10분에 한 번 조회하고, 결과는 다음 갱신부터 합친다.
 _US_GAP_TTL = 600.0
 _us_gap_rows: dict[str, dict] = {}  # Toss 시세가 없는 종목의 행
-_us_gap_ts = 0.0
-_us_gap_task: asyncio.Task | None = None
+_us_gap_ts: dict[tuple[str, str], float] = {}  # (빠진 항목, 코드) → 마지막 조회 시각
+_us_gap_tasks: set[asyncio.Task] = set()
 
 
 def _fill_us_cap_gaps(rows: list[dict]) -> list[dict]:
-    global _us_gap_ts, _us_gap_task
+    now = time.time()
+
+    def due(kind: str, code: str) -> bool:
+        if now - _us_gap_ts.get((kind, code), 0.0) <= _US_GAP_TTL:
+            return False
+        _us_gap_ts[(kind, code)] = now
+        return True
+
     have = {r["code"] for r in rows}
     no_quote = [c for c in dict.fromkeys(US_POPULAR_CODES) if c not in have]
-    no_shares = [r for r in rows if not r["market_cap"]]
-    if (no_quote or no_shares) and time.time() - _us_gap_ts > _US_GAP_TTL:
-        _us_gap_ts = time.time()
-        _us_gap_task = asyncio.create_task(_fetch_us_cap_gaps(no_quote, no_shares))
+    ask_quote = [c for c in no_quote if due("quote", c)]
+    ask_shares = [r for r in rows if not r["market_cap"] and due("shares", r["code"])]
+    if ask_quote or ask_shares:
+        task = asyncio.create_task(_fetch_us_cap_gaps(ask_quote, ask_shares))
+        _us_gap_tasks.add(task)  # 끝나기 전에 수거되지 않게
+        task.add_done_callback(_us_gap_tasks.discard)
     return rows + [_us_gap_rows[c] for c in no_quote if c in _us_gap_rows]
 
 

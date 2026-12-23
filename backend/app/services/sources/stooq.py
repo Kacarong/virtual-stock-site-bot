@@ -127,6 +127,7 @@ async def fetch_quotes_kr(codes: list[str]) -> dict[str, dict]:
                 out[sym] = {
                     "price": close,
                     "prev_close": open_,
+                    "delayed": True,
                     "volume": vol,
                 }
             except Exception:
@@ -181,6 +182,7 @@ async def fetch_quotes(codes: list[str]) -> dict[str, dict]:
                 out[sym] = {
                     "price": close,
                     "prev_close": open_,
+                    "delayed": True,
                     "volume": vol,
                 }
             except Exception:

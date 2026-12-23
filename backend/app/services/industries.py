@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime as _dt
 from decimal import Decimal as _Dec
 
 from loguru import logger
 
 from ..db import SessionLocal
 from ..models import Price, Symbol
+from .price_ts import price_ts
 from .sources import kis as _kis
 from .sources import stooq as _stooq
 from .sources import upbit as _upbit
@@ -48,6 +48,7 @@ async def _fetch_yf_quotes(codes: list[str]) -> dict[str, dict]:
             return code, {
                 "price": _Dec(str(price)),
                 "prev_close": _Dec(str(prev)) if prev > 0 else None,
+                "delayed": True,
             }
         except Exception:
             return code, None
@@ -477,14 +478,17 @@ def _upsert_prices(live: dict[tuple[str, str], dict]) -> None:
             except Exception:
                 continue
             existing = db.get(Price, sym.id)
+            ts = price_ts(existing, bool(info.get("delayed")))
+            if ts is None:
+                continue
             if existing:
                 existing.price = price_val
                 existing.prev_close = prev_val
-                existing.ts = _dt.utcnow()
+                existing.ts = ts
             else:
                 db.add(Price(
                     symbol_id=sym.id, price=price_val,
-                    prev_close=prev_val, ts=_dt.utcnow(),
+                    prev_close=prev_val, ts=ts,
                 ))
         try:
             db.commit()
