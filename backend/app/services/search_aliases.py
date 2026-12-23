@@ -42,7 +42,7 @@ EN_TO_CODE: dict[str, str] = {
     "jpmorgan": "JPM",
     "visa": "V",
     "mastercard": "MA",
-    "berkshire": "BRK-B",
+    "berkshire": "BRK.B",
     "blackrock": "BLK",
     "goldman": "GS",
     "paypal": "PYPL",

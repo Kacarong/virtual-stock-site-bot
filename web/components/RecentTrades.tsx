@@ -43,7 +43,7 @@ export function RecentTrades({
   code: string;
   prevClose?: number | null;
 }) {
-  const { data } = useSWR<Trade[]>(`/market/trades/${market}/${code}?count=30`, fetcher, {
+  const { data, error } = useSWR<Trade[]>(`/market/trades/${market}/${code}?count=30`, fetcher, {
     refreshInterval: 2000,
     keepPreviousData: true,
   });
@@ -57,7 +57,7 @@ export function RecentTrades({
         <span className="ml-2 text-[12px] text-ink-3">실시간 체결</span>
       </div>
       {trades.length === 0 ? (
-        <p className="py-10 text-center text-[13px] text-ink-3">체결 내역이 없어요</p>
+        <p className="py-10 text-center text-[13px] text-ink-3">{data || error ? "체결 내역이 없어요" : "불러오는 중…"}</p>
       ) : (
         <div className="thin-scroll max-h-80 overflow-y-auto">
           <table className="w-full text-[13px]">

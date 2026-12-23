@@ -102,7 +102,7 @@ US_SEEDS: list[tuple[str, str, str, str]] = [
     ("AFRM", "어펌", "NASDAQ", "STOCK"),
     ("SOFI", "소파이 테크놀로지스", "NASDAQ", "STOCK"),
     ("UPST", "업스타트 홀딩스", "NASDAQ", "STOCK"),
-    ("BRK-B", "버크셔 해서웨이 B", "NYSE", "STOCK"),
+    ("BRK.B", "버크셔 해서웨이 B", "NYSE", "STOCK"),
     ("BLK", "블랙록", "NYSE", "STOCK"),
     ("BX", "블랙스톤", "NYSE", "STOCK"),
     ("KKR", "KKR", "NYSE", "STOCK"),

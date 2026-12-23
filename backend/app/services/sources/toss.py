@@ -146,6 +146,11 @@ _last_ts = 0.0
 _ts_lock = asyncio.Lock()
 
 
+# 연결을 재사용한다: 요청마다 새로 연결하면 그때마다 DNS를 조회하는데, 조회가 가끔 4초 넘게 걸려
+# 주문용 시세(5초 제한)를 못 받고 주문이 거절됐다.
+_client = httpx.AsyncClient(timeout=10, limits=httpx.Limits(keepalive_expiry=120))
+
+
 async def _space() -> None:
     global _last_ts
     async with _ts_lock:
@@ -166,8 +171,13 @@ async def _authed_get(path: str, params: dict, *, retries: int = 2):
         async with _REQ_SEM:
             await _space()
             try:
-                async with httpx.AsyncClient(timeout=10) as c:
-                    r = await c.get(f"{_base()}{path}", params=params, headers=headers)
+                r = await _client.get(f"{_base()}{path}", params=params, headers=headers)
+            except httpx.RemoteProtocolError as e:
+                # 재사용하려던 연결을 서버가 막 닫은 경우 → 새 연결로 다시
+                if attempt < retries:
+                    continue
+                logger.debug("Toss GET {} error: {}", path, e)
+                return None
             except Exception as e:
                 logger.debug("Toss GET {} error: {}", path, e)
                 return None

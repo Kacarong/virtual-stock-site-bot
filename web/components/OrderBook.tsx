@@ -37,7 +37,7 @@ export function OrderBook({
   prevClose?: number | null;
   onPick?: (price: number) => void;
 }) {
-  const { data } = useSWR<Book>(`/market/orderbook/${market}/${code}`, fetcher, {
+  const { data, error } = useSWR<Book>(`/market/orderbook/${market}/${code}`, fetcher, {
     refreshInterval: 2000,
     keepPreviousData: true,
   });
@@ -56,7 +56,7 @@ export function OrderBook({
     return (
       <section className="panel min-w-0">
         {head}
-        <p className="py-16 text-center text-[13px] text-ink-3">호가 정보가 없어요</p>
+        <p className="py-16 text-center text-[13px] text-ink-3">{data || error ? "호가 정보가 없어요" : "불러오는 중…"}</p>
       </section>
     );
   }

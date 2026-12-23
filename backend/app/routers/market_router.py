@@ -685,7 +685,8 @@ async def coin_stream() -> StreamingResponse:
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        # no-transform: 없으면 웹(Next)이 gzip으로 압축하면서 버퍼에 쌓아 두어 브라우저에 도착하지 않는다
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 

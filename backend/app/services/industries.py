@@ -128,7 +128,7 @@ INDUSTRY_GROUPS: list[tuple[str, str, list[tuple[str, str]]]] = [
             ("KRX", "032830"),
             ("NYSE", "JPM"), ("NYSE", "BAC"), ("NYSE", "WFC"),
             ("NYSE", "GS"), ("NYSE", "MS"), ("NYSE", "V"),
-            ("NYSE", "MA"), ("NYSE", "BRK-B"),
+            ("NYSE", "MA"), ("NYSE", "BRK.B"),
         ],
     ),
     (

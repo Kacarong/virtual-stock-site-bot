@@ -16,6 +16,7 @@ from sqlalchemy import func as sa_func
 from ..auth import current_user
 from ..db import get_db, lock_for_update
 from ..models import CashLedger, Holding, Order, Price, Symbol, Trade, User
+from ..services.engine import orderable_cash
 from ..services.fees import FX_SPREAD, fx_buy_usd, fx_sell_usd, quantize_money
 from ..services.fx import get_usdkrw
 
@@ -311,9 +312,14 @@ async def portfolio(
             "pnl_pct": f"{pct:.2f}",
         }
 
+    orderable = orderable_cash(db, user, rate)
+
     return {
         "cash_krw": str(user.cash_krw),
         "cash_usd": str(user.cash_usd),
+        # 대기 매수 예약분을 뺀 주문 가능 금액 (계산할 수 없으면 null)
+        "orderable_krw": str(orderable[0]) if orderable else None,
+        "orderable_usd": str(orderable[1]) if orderable else None,
         "usdkrw": str(rate),
         "holdings": items,
         "summary": {

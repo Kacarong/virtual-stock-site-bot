@@ -38,6 +38,8 @@ _ERR_KO = {
 
 def _ko_error(e: Exception) -> str:
     msg = str(e)
+    if msg.startswith("cannot cancel"):
+        return "이미 체결되었거나 취소된 주문이라 취소할 수 없습니다."
     return _ERR_KO.get(msg, msg)
 
 

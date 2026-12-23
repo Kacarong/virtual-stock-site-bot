@@ -15,13 +15,15 @@ from loguru import logger
 
 BASE = "https://api.upbit.com"
 
+# 시세 조회(체결용 포함)는 연결을 재사용한다 — 요청마다 DNS를 조회하면 가끔 4초 넘게 걸려 5초 제한을 넘긴다
+_client = httpx.AsyncClient(timeout=10, limits=httpx.Limits(keepalive_expiry=120))
+
 
 async def fetch_markets() -> list[dict]:
     """원화 마켓만 반환."""
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.get(f"{BASE}/v1/market/all", params={"isDetails": "false"})
-        r.raise_for_status()
-        all_mk = r.json()
+    r = await _client.get(f"{BASE}/v1/market/all", params={"isDetails": "false"})
+    r.raise_for_status()
+    all_mk = r.json()
     return [m for m in all_mk if m["market"].startswith("KRW-")]
 
 
@@ -210,7 +212,6 @@ async def fetch_prices(codes: list[str]) -> dict[str, dict]:
         except Exception as e:
             logger.warning("upbit ticker exception: {}", e)
 
-    async with httpx.AsyncClient(timeout=10) as c:
-        for i in range(0, len(filtered), CHUNK):
-            await _fetch_one(c, filtered[i : i + CHUNK])
+    for i in range(0, len(filtered), CHUNK):
+        await _fetch_one(_client, filtered[i : i + CHUNK])
     return out

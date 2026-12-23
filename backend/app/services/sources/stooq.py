@@ -172,7 +172,6 @@ async def fetch_quotes(codes: list[str]) -> dict[str, dict]:
                 if "." not in sym_raw:
                     continue
                 sym = sym_raw.split(".")[0].upper().replace("-", ".")
-                sym = sym.replace(".", "-") if sym == "BRK-B" or "-" in parts[0] else sym
                 close_str, open_str, vol_str = parts[6], parts[3], parts[7]
                 if close_str in ("N/D", "") or open_str in ("N/D", ""):
                     continue

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, fmtKRW, fmtUSD } from "@/lib/api";
 
 type Props = {
@@ -76,7 +77,8 @@ export function FxModal({ cashKrw, cashUsd, rate, onClose, onDone }: Props) {
     }
   }
 
-  return (
+  // body에 직접 그린다: 사이드 패널(sticky) 안에 그리면 차트·상단 메뉴가 창 위를 덮는다
+  return createPortal(
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
       onClick={onClose}
@@ -186,6 +188,7 @@ export function FxModal({ cashKrw, cashUsd, rate, onClose, onDone }: Props) {
           {busy ? "처리 중…" : "환전하기"}
         </button>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

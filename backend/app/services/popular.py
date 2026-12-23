@@ -118,7 +118,7 @@ US_POPULAR_CODES = [
     "CRWD", "PANW", "NOW", "INTU", "SNOW", "DDOG", "ZS", "NET", "MDB", "TEAM",
     "DELL", "HPQ", "IBM", "TXN", "ADI", "NXPI", "ON", "MCHP", "WDC", "STX",
     # 금융
-    "JPM", "V", "MA", "BAC", "WFC", "GS", "MS", "BRK-B", "BLK", "C",
+    "JPM", "V", "MA", "BAC", "WFC", "GS", "MS", "BRK.B", "BLK", "C",
     "COIN", "HOOD", "SQ", "PYPL", "SOFI", "AXP", "SCHW",
     # 소비재/유통
     "WMT", "COST", "HD", "TGT", "LOW", "NKE", "SBUX", "MCD", "DIS", "KO",
@@ -927,6 +927,13 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
                 _persist_cache_to_disk()
                 return _sort_rows(toss_rows, sort)[:limit]
 
+        else:
+            toss_rows = await _toss_us_market_cap_rows()
+            if toss_rows:
+                _store(("US", sort), _sort_rows(toss_rows, sort))
+                _persist_cache_to_disk()
+                return toss_rows[:limit]
+
         codes = US_POPULAR_CODES
         name_by = {c: n for c, n, _, _ in US_SEEDS}
         market_by = {c: m for c, _, m, _ in US_SEEDS}
@@ -934,9 +941,10 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
         by_code: dict[str, dict] = {}
 
         def _add(code: str, price: float, prev: float, volume: float, value: float | None = None, market_cap: float | None = None):
-            if price <= 0:
+            # yfinance는 당일 일봉 종가를 NaN으로 줄 때가 있다 → 가격 없는 행으로 보고 버린다
+            if not price > 0:
                 return
-            change_pct = ((price - prev) / prev * 100) if prev else 0.0
+            change_pct = ((price - prev) / prev * 100) if prev > 0 else 0.0
             by_code[code] = {
                 "market": market_by.get(code, "NASDAQ"),
                 "code": code,
@@ -994,7 +1002,7 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
 
                     def one(code: str) -> dict | None:
                         try:
-                            t = yf.Ticker(code)
+                            t = yf.Ticker(code.replace(".", "-"))  # 야후는 BRK-B
                             hist = t.history(period="5d", auto_adjust=False)
                             if hist.empty:
                                 return None
@@ -1071,6 +1079,41 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
         return []
 
 
+async def _toss_us_market_cap_rows() -> list[dict]:
+    """해외 시가총액 순위 행: 대표 종목의 Toss 현재가 × 발행주식수(원화 환산).
+
+    Toss 랭킹엔 시가총액 정렬이 없어 US_POPULAR_CODES 안에서 매긴다. 실패하면 []."""
+    from .fx import get_usdkrw
+
+    codes = list(dict.fromkeys(US_POPULAR_CODES))
+    seed = {code: (name, mkt) for code, name, mkt, _ in US_SEEDS}
+    prices = await _toss.fetch_prices(codes)
+    info = await _toss.fetch_stock_info(codes)
+    usdkrw = float(await get_usdkrw() or 0)
+    out: list[dict] = []
+    for code in codes:
+        q = prices.get(code)
+        shares = (info.get(code) or {}).get("shares_outstanding")
+        if not (q and q["price"] > 0 and shares and usdkrw):
+            continue
+        name, market = seed.get(code, (None, None))
+        price, prev = float(q["price"]), float(q["prev_close"])
+        out.append(
+            {
+                "market": market or info[code]["market"],
+                "code": code,
+                "name": name or info[code]["name"],
+                "price": price,
+                "change_pct": (price / prev - 1) * 100 if prev > 0 else 0.0,
+                "prev_close": prev,
+                "volume": None,
+                "value": None,
+                "market_cap": shares * price * usdkrw,
+            }
+        )
+    return out
+
+
 # US 시총용 shares outstanding 캐시 (1시간 TTL)
 _us_shares_cache: dict[str, tuple[float, float]] = {}  # code → (ts, shares)
 _US_SHARES_TTL = 3600.0
@@ -1093,7 +1136,7 @@ async def _enrich_us_market_cap(rows: list[dict]) -> None:
 
                 def one(c: str) -> tuple[str, float | None]:
                     try:
-                        t = yf.Ticker(c)
+                        t = yf.Ticker(c.replace(".", "-"))
                         s = float(t.fast_info.shares or 0)
                         return c, s if s > 0 else None
                     except Exception:
@@ -1128,7 +1171,22 @@ async def _enrich_us_market_cap(rows: list[dict]) -> None:
 
 # ------------------------------------------------------------------ dispatcher
 
+_STALE_MAX = 600.0  # 이보다 오래된 목록은 바로 보여주지 않고 새 데이터를 잠깐 기다린다
+
+
+async def _wait_if_too_old(market: str, sort: Sort) -> None:
+    """한동안 아무도 안 본 탭은 캐시가 며칠 전 가격일 수 있다 → 갱신을 최대 1.5초 기다린다."""
+    entry = _cache.get((market, sort))
+    if entry and time.time() - entry[0] < _STALE_MAX:
+        return
+    _spawn_bg_refresh(market, sort)
+    if task := _bg_refresh.get((market, sort)):
+        await asyncio.wait({task}, timeout=1.5)
+
+
 async def popular(market: Market, sort: Sort = "value", limit: int = 30) -> list[dict]:
+    if market in ("KRX", "US"):
+        await _wait_if_too_old(market, sort)
     if market == "UPBIT":
         return await popular_upbit(sort, limit)
     if market == "KRX":

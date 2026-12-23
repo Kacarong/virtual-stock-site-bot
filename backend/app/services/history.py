@@ -116,7 +116,7 @@ def _aggregate(daily: list[dict], unit: str) -> list[dict]:
 def _yf_symbol(market: str, code: str) -> str:
     if market == "KRX":
         return f"{code}.KS"
-    return code
+    return code.replace(".", "-")  # 미국 클래스주: 우리(Toss) BRK.B = 야후 BRK-B
 
 
 async def _yf_history(market: str, code: str, period: str, interval: str) -> list[dict]:
@@ -126,6 +126,10 @@ async def _yf_history(market: str, code: str, period: str, interval: str) -> lis
 
             t = yf.Ticker(_yf_symbol(market, code))
             df = t.history(period=period, interval=interval, auto_adjust=False)
+            if df.empty and market == "KRX":  # 코스닥은 .KQ
+                df = yf.Ticker(f"{code}.KQ").history(
+                    period=period, interval=interval, auto_adjust=False
+                )
             if df.empty:
                 return []
             out: list[dict] = []

@@ -131,6 +131,8 @@ export default function SymbolPage({
     usdkrw: string;
     cash_krw: string;
     cash_usd: string;
+    orderable_krw?: string | null;
+    orderable_usd?: string | null;
     holdings: { symbol_id: number; code: string; market: string; qty: string; sellable_qty?: string }[];
   }>("/portfolio", fetcher, { refreshInterval: 10000 });
   // 비로그인이면 포트폴리오 환율이 없으니 공개 지표 환율로 원화 환산을 보여 준다.
@@ -321,8 +323,9 @@ export default function SymbolPage({
     }
     return price ?? (q?.price ? Number(q.price) : 0);
   })();
-  const cashKrw = pf?.cash_krw ? Number(pf.cash_krw) : 0;
-  const cashUsd = pf?.cash_usd ? Number(pf.cash_usd) : 0;
+  // 대기 매수에 묶인 금액을 뺀 값 (서버가 주문 엔진과 같은 기준으로 계산). 없으면 보유 현금.
+  const cashKrw = Number(pf?.orderable_krw ?? pf?.cash_krw ?? 0);
+  const cashUsd = Number(pf?.orderable_usd ?? pf?.cash_usd ?? 0);
   // 미국주식은 USD 현금 + (원화를 환전한 여력)까지 매수여력에 포함 → 원화만 있어도 비율매수 가능
   const buyCash = isUS ? cashUsd + (rate ? cashKrw / (rate * 1.01) : 0) : cashKrw;
   // 수수료율(체결 시 gross+fee가 잔액을 넘지 않도록 여유 반영)
@@ -401,7 +404,7 @@ export default function SymbolPage({
               }`}
               title={!isOpen && nextOpen ? "다음 개장: " + new Date(nextOpen).toLocaleString("ko-KR") : ""}
             >
-              {session || (isOpen ? "거래 가능" : "장 닫힘")}
+              {session || (!statusKnown ? "확인 중" : isOpen ? "거래 가능" : "장 닫힘")}
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2">

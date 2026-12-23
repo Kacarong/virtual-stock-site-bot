@@ -21,7 +21,7 @@ from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from ..db import lock_for_update
-from ..models import CashLedger, Holding, Order, Symbol, Trade, User
+from ..models import CashLedger, Holding, Order, Price, Symbol, Trade, User
 from .fees import FX_SPREAD, calc_cost, quantize_money
 from .fx import get_usdkrw
 from .market_calendar import is_market_open
@@ -135,6 +135,22 @@ def _reserved_by_currency(db: Session, user: User) -> tuple[Decimal, Decimal]:
         else:
             reserved_krw += cost
     return reserved_krw, reserved_usd
+
+
+def orderable_cash(db: Session, user: User, rate: Decimal) -> tuple[Decimal, Decimal] | None:
+    """새 매수에 쓸 수 있는 (원화, 달러) — 화면 표시용. 대기 매수 예약분을 _check_buying_power와 같은 기준으로 뺀다.
+
+    예약금을 알 수 없는 옛 대기 주문이 있으면 None.
+    """
+    try:
+        reserved_krw, reserved_usd = _reserved_by_currency(db, user)
+    except OrderError:
+        return None
+    usd = user.cash_usd - reserved_usd
+    krw = user.cash_krw - reserved_krw
+    if usd < 0:
+        krw -= quantize_money(-usd * rate * (Decimal("1") + FX_SPREAD))
+    return max(ZERO, krw), max(ZERO, usd)
 
 
 def _check_buying_power(
@@ -455,6 +471,14 @@ def _fill(db: Session, order_id: int, fill_price: Decimal, rate: Decimal | None)
     order.status = "FILLED"
     order.filled_qty = order.qty
     order.avg_fill_price = quantize_money(fill_price)
+    # 보유 화면은 DB 시세로 평가한다. 처음 사는 종목은 폴러가 갱신하기 전까지 옛 시세가 남아 있어
+    # 체결 직후 손익이 크게 틀리게 보이므로 체결가로 맞춘다.
+    p = db.get(Price, sym.id)
+    if p:
+        p.price = quantize_money(fill_price)
+        p.ts = datetime.utcnow()
+    else:
+        db.add(Price(symbol_id=sym.id, price=quantize_money(fill_price), ts=datetime.utcnow()))
     db.commit()
     logger.info(
         "order {} FILLED {} {} {} @ {}",
