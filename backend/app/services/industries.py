@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime as _dt
 from decimal import Decimal as _Dec
 
 from loguru import logger
 
 from ..db import SessionLocal
 from ..models import Price, Symbol
-from .price_ts import price_ts
+from .price_store import save_price
 from .sources import kis as _kis
 from .sources import stooq as _stooq
 from .sources import upbit as _upbit
@@ -443,7 +444,7 @@ async def _fetch_live_quotes(
     return out
 
 
-def _upsert_prices(live: dict[tuple[str, str], dict]) -> None:
+def _upsert_prices(live: dict[tuple[str, str], dict], asof: _dt) -> None:
     if not live:
         return
     db = SessionLocal()
@@ -477,19 +478,7 @@ def _upsert_prices(live: dict[tuple[str, str], dict]) -> None:
                 )
             except Exception:
                 continue
-            existing = db.get(Price, sym.id)
-            ts = price_ts(existing, bool(info.get("delayed")))
-            if ts is None:
-                continue
-            if existing:
-                existing.price = price_val
-                existing.prev_close = prev_val
-                existing.ts = ts
-            else:
-                db.add(Price(
-                    symbol_id=sym.id, price=price_val,
-                    prev_close=prev_val, ts=ts,
-                ))
+            save_price(db, sym.id, price_val, prev_val, asof=asof, delayed=bool(info.get("delayed")))
         try:
             db.commit()
         except Exception as e:
@@ -592,8 +581,9 @@ async def _refresh_prices() -> None:
         logger.debug("industries refresh: 모든 가격이 이미 DB에 있음")
     else:
         try:
+            asof = _dt.utcnow()
             live = await _fetch_live_quotes(need_krx, need_us, need_upbit)
-            _upsert_prices(live)
+            _upsert_prices(live, asof)
         except Exception as e:
             logger.warning("industries refresh failed: {}", e)
 

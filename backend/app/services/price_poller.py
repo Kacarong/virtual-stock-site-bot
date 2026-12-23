@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 
 from loguru import logger
 from sqlalchemy import select, union
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..models import Holding, Order, Price, Symbol, Watchlist
 from .market_calendar import is_market_open
-from .price_ts import price_ts
+from .price_store import save_price
 from .quotes import fetch_many
 
 # 시장별 폴링 간격 (초) — Rate limit 고려
@@ -50,7 +51,7 @@ def _active_codes(db: Session) -> dict[str, list[str]]:
     return out
 
 
-def _upsert_prices(db: Session, market: str, quotes: dict[str, dict]) -> None:
+def _upsert_prices(db: Session, market: str, quotes: dict[str, dict], asof: datetime) -> None:
     if not quotes:
         return
     codes = list(quotes.keys())
@@ -67,23 +68,7 @@ def _upsert_prices(db: Session, market: str, quotes: dict[str, dict]) -> None:
         sid = id_by_code.get(code)
         if not sid:
             continue
-        existing = db.get(Price, sid)
-        ts = price_ts(existing, bool(q.get("delayed")))
-        if ts is None:
-            continue
-        if existing:
-            existing.price = q["price"]
-            existing.prev_close = q.get("prev_close")
-            existing.ts = ts
-        else:
-            db.add(
-                Price(
-                    symbol_id=sid,
-                    price=q["price"],
-                    prev_close=q.get("prev_close"),
-                    ts=ts,
-                )
-            )
+        save_price(db, sid, q["price"], q.get("prev_close"), asof=asof, delayed=bool(q.get("delayed")))
     db.commit()
 
 
@@ -107,11 +92,12 @@ async def _poll_market(market: str) -> None:
                 await asyncio.sleep(30)
                 continue
 
+            asof = datetime.utcnow()
             quotes = await fetch_many(market, codes)
             if quotes:
                 db = SessionLocal()
                 try:
-                    _upsert_prices(db, market, quotes)
+                    _upsert_prices(db, market, quotes, asof)
                 finally:
                     db.close()
         except Exception as e:

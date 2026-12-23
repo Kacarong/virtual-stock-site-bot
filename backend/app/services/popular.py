@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import time
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Session
 from ..db import SessionLocal
 from ..models import Price, Symbol
 from .krx_marketcap_fallback import KRX_MARKET_CAP_FALLBACK
-from .price_ts import price_ts
+from .price_store import save_price
 from .sources import kis as _kis
 from .sources import stooq as _stooq
 from .sources import toss as _toss
@@ -226,8 +227,8 @@ def load_disk_cache() -> None:
         logger.warning("popular cache load fail: {}", e)
 
 
-def _persist_prices(market: str, rows: list[dict]) -> None:
-    """popular fetch 성공 데이터를 Price 테이블에 upsert.
+def _persist_prices(market: str, rows: list[dict], asof: datetime) -> None:
+    """popular fetch 성공 데이터를 Price 테이블에 upsert. asof = 가격 조회를 시작한 시각(UTC).
 
     이렇게 해두면 다음 호출에서 외부 소스가 실패해도 DB 폴백으로
     "데이터 없음"이 뜨지 않는다. 코인은 너무 자주라 패스 (외부 API가 안정적).
@@ -261,22 +262,7 @@ def _persist_prices(market: str, rows: list[dict]) -> None:
                     )
                 except Exception:
                     prev = None
-                existing = db.get(Price, sid)
-                ts = price_ts(existing, bool(r.get("delayed")))
-                if ts is None:
-                    continue
-                if existing:
-                    existing.price = Decimal(str(price_v))
-                    if prev is not None:
-                        existing.prev_close = prev
-                    existing.ts = ts
-                else:
-                    db.add(Price(
-                        symbol_id=sid,
-                        price=Decimal(str(price_v)),
-                        prev_close=prev,
-                        ts=ts,
-                    ))
+                save_price(db, sid, Decimal(str(price_v)), prev, asof=asof, delayed=bool(r.get("delayed")))
             db.commit()
         finally:
             db.close()
@@ -388,10 +374,11 @@ async def popular_upbit(sort: Sort, limit: int = 30) -> list[dict]:
 # ------------------------------------------------------------------ KRX
 
 async def _overlay_toss_prices(rows: list[dict]) -> set[str]:
-    """국내 행의 가격을 Toss 통합 현재가(종목 화면 현재가와 같은 값, 장 마감 뒤엔 넥스트레이드 가격)로
-    바꾸고 등락률을 기준가(전일 KRX 종가) 대비로 다시 계산한다. 랭킹·pykrx 가격은 장 마감 뒤에도
-    KRX 종가라, 그대로 두면 목록과 DB Price(종목 화면이 먼저 쓰는 값)가 현재가와 달라진다.
-    반환: 통합 가격으로 바꾼 종목 코드 — 이 종목만 DB Price에 저장한다."""
+    """행의 가격을 Toss 현재가(종목 화면과 같은 값, 국내는 장 마감 뒤엔 넥스트레이드 가격)로
+    바꾸고 등락률을 기준가(전일 종가) 대비로 다시 계산한다. 국내 랭킹·pykrx 가격은 장 마감 뒤에도
+    KRX 종가이고 해외 랭킹 가격은 현재가보다 늦을 때가 있어, 그대로 두면 목록과
+    DB Price(종목 화면이 먼저 쓰는 값)가 현재가와 달라진다.
+    반환: 현재가로 바꾼 종목 코드 — 이 종목만 DB Price에 저장한다."""
     try:
         live = await _toss._fetch_price_rows([str(r["code"]) for r in rows])
     except Exception as e:
@@ -578,10 +565,11 @@ async def popular_krx(sort: Sort, limit: int = 30, *, _force_full: bool = False)
         if sort != "market_cap":
             toss_rows = await _toss_popular_rows("KR", sort, max(limit, 30))
             if toss_rows:
+                asof = datetime.utcnow()
                 live = await _overlay_toss_prices(toss_rows)
                 _store(("KRX", sort), _sort_rows(list(toss_rows), sort))
                 # 통합 가격을 못 받은 행(KRX 종가)이 DB의 통합 현재가를 덮지 않게
-                _persist_prices("KRX", [r for r in toss_rows if r["code"] in live])
+                _persist_prices("KRX", [r for r in toss_rows if r["code"] in live], asof)
                 _persist_cache_to_disk()
                 return _sort_rows(toss_rows, sort)[:limit]
 
@@ -847,10 +835,11 @@ async def popular_krx(sort: Sort, limit: int = 30, *, _force_full: bool = False)
     # 한 번 fetch한 데이터로 모든 sort 변형 캐시에 채워 토글 빠르게
     # ★ 빈 결과는 캐시하지 않음 (다음 요청에서 다시 시도 → "데이터 없음" 락업 방지)
     if out:
+        asof = datetime.utcnow()
         live = await _overlay_toss_prices(out)
         for s in ("value", "volume", "change", "decline", "market_cap"):
             _store(("KRX", s), _sort_rows(list(out), s))  # type: ignore
-        _persist_prices("KRX", [r for r in out if r["code"] in live])  # DB Price 보조 폴백
+        _persist_prices("KRX", [r for r in out if r["code"] in live], asof)  # DB Price 보조 폴백
         _persist_cache_to_disk()      # 메인: 메모리 캐시 통째 디스크 저장
         return _sort_rows(out, sort)[:limit]
 
@@ -924,8 +913,10 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
         if sort != "market_cap":
             toss_rows = await _toss_popular_rows("US", sort, max(limit, 30))
             if toss_rows:
+                asof = datetime.utcnow()
+                live = await _overlay_toss_prices(toss_rows)
                 _store(("US", sort), _sort_rows(list(toss_rows), sort))
-                _persist_prices("US", toss_rows)
+                _persist_prices("US", [r for r in toss_rows if r["code"] in live], asof)
                 _persist_cache_to_disk()
                 return _sort_rows(toss_rows, sort)[:limit]
 
@@ -937,6 +928,7 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
                 _persist_cache_to_disk()
                 return toss_rows[:limit]
 
+        asof = datetime.utcnow()
         out = await _fetch_us_rows(US_POPULAR_CODES)
 
         # 시가총액 enrich: 코드별 shares_outstanding 캐시 (1시간) → market_cap = price × shares
@@ -957,7 +949,7 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
                 for s in ("value", "volume", "change", "decline", "market_cap"):
                     if s != sort:
                         _store(("US", s), _sort_rows(list(out), s))  # type: ignore
-                _persist_prices("US", out)
+                _persist_prices("US", out, asof)
             _persist_cache_to_disk()
             return _sort_rows(out, sort)[:limit]
 
