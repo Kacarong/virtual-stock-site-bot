@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from loguru import logger
@@ -31,6 +31,8 @@ ZERO = Decimal("0")
 
 # 체결용 실시간 시세 캐시 유지 시간(초)
 EXEC_QUOTE_TTL = 3.0
+# 체결가보다 새것일 수 있는 DB 시세의 나이(초). 체결가 캐시(3초) + 시세·환율 조회 시간을 넉넉히 덮는다.
+FRESH_PRICE_SEC = 30
 # MONEY = Numeric(20, 8) → 정수부 12자리. 넘으면 quantize에서 InvalidOperation.
 MAX_QTY = Decimal("1000000000")            # 10억 주/개
 MAX_NOTIONAL = Decimal("100000000000")     # 주문 금액 1천억 (해당 통화)
@@ -473,12 +475,14 @@ def _fill(db: Session, order_id: int, fill_price: Decimal, rate: Decimal | None)
     order.avg_fill_price = quantize_money(fill_price)
     # 보유 화면은 DB 시세로 평가한다. 처음 사는 종목은 폴러가 갱신하기 전까지 옛 시세가 남아 있어
     # 체결 직후 손익이 크게 틀리게 보이므로 체결가로 맞춘다.
+    # 방금 갱신된 시세는 (캐시된) 체결가보다 새것일 수 있으니 건드리지 않는다.
     p = db.get(Price, sym.id)
-    if p:
+    now = datetime.utcnow()
+    if not p:
+        db.add(Price(symbol_id=sym.id, price=quantize_money(fill_price), ts=now))
+    elif p.ts < now - timedelta(seconds=FRESH_PRICE_SEC):
         p.price = quantize_money(fill_price)
-        p.ts = datetime.utcnow()
-    else:
-        db.add(Price(symbol_id=sym.id, price=quantize_money(fill_price), ts=datetime.utcnow()))
+        p.ts = now
     db.commit()
     logger.info(
         "order {} FILLED {} {} {} @ {}",

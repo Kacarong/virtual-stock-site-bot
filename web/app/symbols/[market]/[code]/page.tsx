@@ -327,7 +327,9 @@ export default function SymbolPage({
   const cashKrw = Number(pf?.orderable_krw ?? pf?.cash_krw ?? 0);
   const cashUsd = Number(pf?.orderable_usd ?? pf?.cash_usd ?? 0);
   // 미국주식은 USD 현금 + (원화를 환전한 여력)까지 매수여력에 포함 → 원화만 있어도 비율매수 가능
-  const buyCash = isUS ? cashUsd + (rate ? cashKrw / (rate * 1.01) : 0) : cashKrw;
+  // 서버가 null을 주면 예약금을 알 수 없는 대기 주문이 있어 새 매수가 거절되는 상태
+  const cashUnknown = pf?.orderable_krw === null;
+  const buyCash = cashUnknown ? 0 : isUS ? cashUsd + (rate ? cashKrw / (rate * 1.01) : 0) : cashKrw;
   // 수수료율(체결 시 gross+fee가 잔액을 넘지 않도록 여유 반영)
   const feeRate = market === "KRX" ? 0.00015 : isUS ? 0.0025 : isUpbit ? 0.0005 : 0;
   const loggedOut = isUnauthorized(pfError);
@@ -641,7 +643,9 @@ export default function SymbolPage({
                   {loggedOut
                     ? "-"
                     : side === "BUY"
-                    ? isUS
+                    ? cashUnknown
+                      ? "계산 불가"
+                      : isUS
                       ? `$${fmtNum(cashUsd)} · ${fmtKRW(cashKrw)}`
                       : krwCell(cashKrw)
                     : `${fmtQty(sellBase, market)}${isUpbit ? "개" : "주"}`}

@@ -930,117 +930,12 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
         else:
             toss_rows = await _toss_us_market_cap_rows()
             if toss_rows:
+                toss_rows = _fill_us_cap_gaps(toss_rows)
                 _store(("US", sort), _sort_rows(toss_rows, sort))
                 _persist_cache_to_disk()
                 return toss_rows[:limit]
 
-        codes = US_POPULAR_CODES
-        name_by = {c: n for c, n, _, _ in US_SEEDS}
-        market_by = {c: m for c, _, m, _ in US_SEEDS}
-
-        by_code: dict[str, dict] = {}
-
-        def _add(code: str, price: float, prev: float, volume: float, value: float | None = None, market_cap: float | None = None):
-            # yfinance는 당일 일봉 종가를 NaN으로 줄 때가 있다 → 가격 없는 행으로 보고 버린다
-            if not price > 0:
-                return
-            change_pct = ((price - prev) / prev * 100) if prev > 0 else 0.0
-            by_code[code] = {
-                "market": market_by.get(code, "NASDAQ"),
-                "code": code,
-                "name": name_by.get(code, code),
-                "price": price,
-                "change_pct": change_pct,
-                "volume": volume,
-                "value": value if value is not None else price * volume,
-                "market_cap": market_cap,
-            }
-
-        # 0순위: KIS 해외주식 (real 키 + 해외 권한 필요)
-        if _kis._configured():
-            try:
-                kis_quotes = await asyncio.wait_for(
-                    _kis.fetch_overseas_prices(
-                        [(c, market_by.get(c, "NASDAQ")) for c in codes]
-                    ),
-                    timeout=25.0,
-                )
-            except asyncio.TimeoutError:
-                logger.warning("US popular: KIS overseas timeout")
-                kis_quotes = {}
-            for code, q in kis_quotes.items():
-                if not q:
-                    continue
-                price = float(q["price"])
-                prev = float(q.get("prev_close") or price) or price
-                volume = float(q.get("volume") or 0)
-                value = float(q.get("value") or 0) or price * volume
-                _add(code, price, prev, volume, value)
-
-        # 1순위: Stooq — KIS에서 못 받은 코드 보충
-        missing = [c for c in codes if c not in by_code]
-        if missing:
-            quotes = await _stooq.fetch_quotes(missing)
-            for code, q in quotes.items():
-                if not q:
-                    continue
-                price = float(q["price"])
-                prev = float(q.get("prev_close") or price) or price
-                volume = float(q.get("volume") or 0)
-                _add(code, price, prev, volume)
-
-        # 2순위: yfinance — 여전히 누락된 코드만 채움
-        missing = [c for c in codes if c not in by_code]
-        if missing:
-            logger.info("US popular: yfinance fallback for {} missing", len(missing))
-
-            def _yf_fetch(targets: list[str]) -> list[dict]:
-                try:
-                    import concurrent.futures
-
-                    import yfinance as yf  # type: ignore
-
-                    def one(code: str) -> dict | None:
-                        try:
-                            t = yf.Ticker(code.replace(".", "-"))  # 야후는 BRK-B
-                            hist = t.history(period="5d", auto_adjust=False)
-                            if hist.empty:
-                                return None
-                            last = hist.iloc[-1]
-                            prev = hist.iloc[-2] if len(hist) >= 2 else last
-                            price = float(last["Close"])
-                            prev_close = float(prev["Close"]) or price
-                            volume = float(last["Volume"])
-                            return {
-                                "code": code,
-                                "price": price,
-                                "prev_close": prev_close,
-                                "volume": volume,
-                            }
-                        except Exception:
-                            return None
-
-                    res: list[dict] = []
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
-                        for r in ex.map(one, targets, timeout=25):
-                            if r:
-                                res.append(r)
-                    return res
-                except Exception as e:
-                    logger.warning("yfinance fallback failed: {}", e)
-                    return []
-
-            try:
-                yf_rows = await asyncio.wait_for(
-                    asyncio.to_thread(_yf_fetch, missing), timeout=28.0
-                )
-            except asyncio.TimeoutError:
-                logger.warning("yfinance fallback timeout")
-                yf_rows = []
-            for r in yf_rows:
-                _add(r["code"], r["price"], r["prev_close"], r["volume"])
-
-        out = list(by_code.values())
+        out = await _fetch_us_rows(US_POPULAR_CODES)
 
         # 시가총액 enrich: 코드별 shares_outstanding 캐시 (1시간) → market_cap = price × shares
         if out:
@@ -1079,6 +974,121 @@ async def popular_us(sort: Sort, limit: int = 30, *, _force_full: bool = False) 
         return []
 
 
+async def _fetch_us_rows(codes: list[str]) -> list[dict]:
+    """해외 종목 시세 행: KIS → Stooq → yfinance 순으로 못 받은 코드를 채운다.
+
+    거래대금(value)은 Toss 목록과 같은 원화로 환산한다."""
+    from .fx import get_usdkrw
+
+    usdkrw = float(await get_usdkrw())
+    name_by = {c: n for c, n, _, _ in US_SEEDS}
+    market_by = {c: m for c, _, m, _ in US_SEEDS}
+
+    by_code: dict[str, dict] = {}
+
+    def _add(code: str, price: float, prev: float, volume: float, value: float | None = None, market_cap: float | None = None):
+        # yfinance는 당일 일봉 종가를 NaN으로 줄 때가 있다 → 가격 없는 행으로 보고 버린다
+        if not price > 0:
+            return
+        change_pct = ((price - prev) / prev * 100) if prev > 0 else 0.0
+        by_code[code] = {
+            "market": market_by.get(code, "NASDAQ"),
+            "code": code,
+            "name": name_by.get(code, code),
+            "price": price,
+            "change_pct": change_pct,
+            "volume": volume,
+            "value": (value if value is not None else price * volume) * usdkrw,
+            "market_cap": market_cap,
+        }
+
+    # 0순위: KIS 해외주식 (real 키 + 해외 권한 필요)
+    if _kis._configured():
+        try:
+            kis_quotes = await asyncio.wait_for(
+                _kis.fetch_overseas_prices(
+                    [(c, market_by.get(c, "NASDAQ")) for c in codes]
+                ),
+                timeout=25.0,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("US popular: KIS overseas timeout")
+            kis_quotes = {}
+        for code, q in kis_quotes.items():
+            if not q:
+                continue
+            price = float(q["price"])
+            prev = float(q.get("prev_close") or price) or price
+            volume = float(q.get("volume") or 0)
+            value = float(q.get("value") or 0) or price * volume
+            _add(code, price, prev, volume, value)
+
+    # 1순위: Stooq — KIS에서 못 받은 코드 보충
+    missing = [c for c in codes if c not in by_code]
+    if missing:
+        quotes = await _stooq.fetch_quotes(missing)
+        for code, q in quotes.items():
+            if not q:
+                continue
+            price = float(q["price"])
+            prev = float(q.get("prev_close") or price) or price
+            volume = float(q.get("volume") or 0)
+            _add(code, price, prev, volume)
+
+    # 2순위: yfinance — 여전히 누락된 코드만 채움
+    missing = [c for c in codes if c not in by_code]
+    if missing:
+        logger.info("US popular: yfinance fallback for {} missing", len(missing))
+
+        def _yf_fetch(targets: list[str]) -> list[dict]:
+            try:
+                import concurrent.futures
+
+                import yfinance as yf  # type: ignore
+
+                def one(code: str) -> dict | None:
+                    try:
+                        t = yf.Ticker(code.replace(".", "-"))  # 야후는 BRK-B
+                        hist = t.history(period="5d", auto_adjust=False)
+                        if hist.empty:
+                            return None
+                        last = hist.iloc[-1]
+                        prev = hist.iloc[-2] if len(hist) >= 2 else last
+                        price = float(last["Close"])
+                        prev_close = float(prev["Close"]) or price
+                        volume = float(last["Volume"])
+                        return {
+                            "code": code,
+                            "price": price,
+                            "prev_close": prev_close,
+                            "volume": volume,
+                        }
+                    except Exception:
+                        return None
+
+                res: list[dict] = []
+                with concurrent.futures.ThreadPoolExecutor(max_workers=20) as ex:
+                    for r in ex.map(one, targets, timeout=25):
+                        if r:
+                            res.append(r)
+                return res
+            except Exception as e:
+                logger.warning("yfinance fallback failed: {}", e)
+                return []
+
+        try:
+            yf_rows = await asyncio.wait_for(
+                asyncio.to_thread(_yf_fetch, missing), timeout=28.0
+            )
+        except asyncio.TimeoutError:
+            logger.warning("yfinance fallback timeout")
+            yf_rows = []
+        for r in yf_rows:
+            _add(r["code"], r["price"], r["prev_close"], r["volume"])
+
+    return list(by_code.values())
+
+
 async def _toss_us_market_cap_rows() -> list[dict]:
     """해외 시가총액 순위 행: 대표 종목의 Toss 현재가 × 발행주식수(원화 환산).
 
@@ -1093,25 +1103,55 @@ async def _toss_us_market_cap_rows() -> list[dict]:
     out: list[dict] = []
     for code in codes:
         q = prices.get(code)
-        shares = (info.get(code) or {}).get("shares_outstanding")
-        if not (q and q["price"] > 0 and shares and usdkrw):
+        if not (q and q["price"] > 0):
             continue
+        shares = (info.get(code) or {}).get("shares_outstanding") or _us_shares_cache.get(code, (0, None))[1]
         name, market = seed.get(code, (None, None))
         price, prev = float(q["price"]), float(q["prev_close"])
         out.append(
             {
-                "market": market or info[code]["market"],
+                "market": market or (info.get(code) or {}).get("market") or "NASDAQ",
                 "code": code,
-                "name": name or info[code]["name"],
+                "name": name or (info.get(code) or {}).get("name") or code,
                 "price": price,
                 "change_pct": (price / prev - 1) * 100 if prev > 0 else 0.0,
                 "prev_close": prev,
                 "volume": None,
                 "value": None,
-                "market_cap": shares * price * usdkrw,
+                "market_cap": shares * price * usdkrw if shares else None,
             }
         )
-    return out
+    # 주식 수를 하나도 못 받았으면 순위를 매길 수 없다 → 기존 경로로
+    return out if any(r["market_cap"] for r in out) else []
+
+
+# Toss에 시세나 주식 수가 없는 종목은 다른 소스로 채운다. 그 소스들은 수십 초 걸릴 수 있어
+# 목록 갱신을 막지 않게 뒤에서 10분마다 조회하고, 결과는 다음 갱신부터 합친다.
+_US_GAP_TTL = 600.0
+_us_gap_rows: dict[str, dict] = {}  # Toss 시세가 없는 종목의 행
+_us_gap_ts = 0.0
+_us_gap_task: asyncio.Task | None = None
+
+
+def _fill_us_cap_gaps(rows: list[dict]) -> list[dict]:
+    global _us_gap_ts, _us_gap_task
+    have = {r["code"] for r in rows}
+    no_quote = [c for c in dict.fromkeys(US_POPULAR_CODES) if c not in have]
+    no_shares = [r for r in rows if not r["market_cap"]]
+    if (no_quote or no_shares) and time.time() - _us_gap_ts > _US_GAP_TTL:
+        _us_gap_ts = time.time()
+        _us_gap_task = asyncio.create_task(_fetch_us_cap_gaps(no_quote, no_shares))
+    return rows + [_us_gap_rows[c] for c in no_quote if c in _us_gap_rows]
+
+
+async def _fetch_us_cap_gaps(no_quote: list[str], no_shares: list[dict]) -> None:
+    try:
+        found = await _fetch_us_rows(no_quote) if no_quote else []
+        # 주식 수는 _us_shares_cache에 남아 다음 Toss 행 계산에 쓰인다
+        await _enrich_us_market_cap(found + [dict(r) for r in no_shares])
+        _us_gap_rows.update({r["code"]: r for r in found})
+    except Exception as e:
+        logger.warning("US market cap gap fill failed: {}", e)
 
 
 # US 시총용 shares outstanding 캐시 (1시간 TTL)
@@ -1120,7 +1160,10 @@ _US_SHARES_TTL = 3600.0
 
 
 async def _enrich_us_market_cap(rows: list[dict]) -> None:
-    """rows에 market_cap 채워 넣기. shares_outstanding 1시간 캐시."""
+    """rows에 market_cap(원화 환산 — Toss 경로와 같은 단위) 채워 넣기. shares_outstanding 1시간 캐시."""
+    from .fx import get_usdkrw
+
+    usdkrw = float(await get_usdkrw())
     now = time.time()
     targets = [
         r["code"] for r in rows
@@ -1164,7 +1207,7 @@ async def _enrich_us_market_cap(rows: list[dict]) -> None:
     for r in rows:
         entry = _us_shares_cache.get(r["code"])
         if entry and r.get("price"):
-            r["market_cap"] = float(entry[1]) * float(r["price"])
+            r["market_cap"] = float(entry[1]) * float(r["price"]) * usdkrw
         else:
             r.setdefault("market_cap", None)
 
